@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?><mainMenu>
+  <menuBar>
+    <subMenu id="file_menu">
+      <scriptItem id="soulassetlib_save_incremental">
+        <label>Save Incremental [Soul]</label>
+        <insertAfter>h.save_as</insertAfter>
+        <scriptCode><![CDATA[
+import hou
+try:
+    from soul_tools.save_incremental import save_incremental
+    save_incremental()
+except Exception as e:
+    hou.ui.displayMessage(f'Save Incremental [Soul]: {e}', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+    </subMenu>
+    <subMenu id="soulassetlib_menu">
+      <label>SoulAssetLib</label>
+      <scriptItem id="soulassetlib_open_asset_browser">
+        <label>Asset Browser</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    iface = hou.pypanel.interfaceByName('SoulAssetBrowser')
+    if iface is None:
+        hou.ui.displayMessage(
+            'SoulAssetBrowser panel not found.\nEnsure the SoulAssetBrowser package is loaded.',
+            severity=hou.severityType.Error,
+        )
+    else:
+        panel = hou.ui.curDesktop().createFloatingPanel(hou.paneTabType.PythonPanel)
+        try:
+            from PySide6.QtWidgets import QApplication
+        except ImportError:
+            from PySide2.QtWidgets import QApplication
+        _s = QApplication.primaryScreen().availableGeometry()
+        panel.setSize((min(int(_s.width() * 0.70), 1800), min(int(_s.height() * 0.72), 1100)))
+        panel.panes()[0].currentTab().setActiveInterface(iface)
+except Exception as e:
+    hou.ui.displayMessage(f'SoulAssetLib — Asset Browser: {e}', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+      <separatorItem/>
+      <scriptItem id="soulassetlib_tools_project_vars">
+        <label>Project Variables &amp; File Link Manager...</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    from soul_tools.project_vars_ui import show
+    show()
+except Exception as exc:
+    hou.ui.displayMessage(str(exc), title="SoulAssetLib", severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+      <scriptItem id="soulassetlib_tools_relink_files">
+        <label>Relink Files</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    from soul_pipeline.dialog import show
+    show('relink')
+except Exception as exc:
+    hou.ui.displayMessage(str(exc), title='SoulAssetLib', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+      <scriptItem id="soulassetlib_tools_collect_assets">
+        <label>Collect Files</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    from soul_pipeline.dialog import show
+    show('collect')
+except Exception as exc:
+    hou.ui.displayMessage(str(exc), title='SoulAssetLib', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+      
+      
+      <separatorItem/>
+      <scriptItem id="soulassetlib_documentation">
+        <label>Documentation…</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    import webbrowser
+    from pathlib import Path
+    webbrowser.open((Path(hou.getenv('SOULASSETLIB')) / 'README.md').as_uri())
+except Exception as e:
+    hou.ui.displayMessage(f'SoulAssetLib — Documentation: {e}', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+      <scriptItem id="soulassetlib_check_updates">
+        <label>About SoulAssetLib</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    hou.ui.displayMessage('SoulAssetLib 1.0.0\n\nSoulAssetLib custom asset workflow tools.\nAdds named material parameter presets, persistent asset IDs, exact material-network snapshots, revision restore, live indexing, Blender-to-USD conversion and Relink / Collect tools.\nLibrary variables, saved material networks and Poly Haven integration.\n\nUpdates to this build are applied manually.', title='SoulAssetLib')
+except Exception as e:
+    hou.ui.displayMessage(f'SoulAssetLib — Check for Updates: {e}', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+</subMenu>
+  </menuBar>
+</mainMenu>

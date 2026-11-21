@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <interface name="SoulAssetBrowser" label="SoulAssetLib" icon="MISC_python" help_url="">
+    <script><![CDATA[
+import os
+import sys
+
+_root = ''
+try:
+    import hou
+    _panel_file = hou.findFile('python_panels/SoulAssetBrowser.pypanel')
+    if _panel_file:
+        _cand = os.path.dirname(os.path.dirname(os.path.normpath(_panel_file)))
+        if os.path.isdir(os.path.join(_cand, 'python3.11libs', 'soul_asset_browser')):
+            _root = _cand
+except Exception:
+    pass
+if not _root:
+    _env_root = os.environ.get('SOULASSETLIB', '')
+    if _env_root and os.path.isdir(os.path.join(_env_root, 'python3.11libs', 'soul_asset_browser')):
+        _root = _env_root
+if _root:
+    os.environ['SOULASSETLIB'] = _root
+    _libs = os.path.join(_root, 'python3.11libs')
+    if os.path.isdir(_libs):
+        if _libs in sys.path:
+            sys.path.remove(_libs)
+        sys.path.insert(0, _libs)
+
+import soul_asset_browser  # noqa: F401
+from soul_asset_browser.main_panel import AssetBrowserPanel
+
+_panel = None
+
+def onCreateInterface():
+    global _panel
+    _panel = AssetBrowserPanel()
+    return _panel
+
+def onDestroyInterface():
+    # Called on pane-tab close AND on interface reload — join worker QThreads
+    # here or Qt aborts the process ("QThread: Destroyed while thread is
+    # still running") when it synchronously tears down the widget hierarchy.
+    global _panel
+    if _panel is not None:
+        try:
+            _panel.cleanup_workers()
+        except Exception:
+            pass
+        _panel = None
+]]></script>
+    <includeInPaneTabMenu menu_position="100" create_separator="false"/>
+    <help><![CDATA[]]></help>
+  </interface>
+</pythonPanelDocument>

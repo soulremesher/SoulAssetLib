@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<menuDocument>
+    <menu>
+        <scriptItem id="soul_parm_open_folder">
+            <label>Open Folder [Soul]</label>
+            <context>
+                <expression><![CDATA[
+from soul_tools import parm_menus
+return parm_menus.has_string_parm(kwargs)
+                ]]></expression>
+            </context>
+            <insertBefore/>
+            <scriptCode><![CDATA[
+import hou
+try:
+    from soul_tools import parm_menus
+    parm_menus.open_folder(kwargs)
+except Exception as e:
+    hou.ui.displayMessage(f'SoulAssetLib — Open Folder: {e}', severity=hou.severityType.Error)
+            ]]></scriptCode>
+        </scriptItem>
+        <scriptItem id="soul_parm_toggle_path_format">
+            <label>Convert to Relative/Absolute Path [Soul]</label>
+            <context>
+                <expression><![CDATA[
+from soul_tools import parm_menus
+return parm_menus.has_string_parm(kwargs)
+                ]]></expression>
+            </context>
+            <insertAfter>soul_parm_open_folder</insertAfter>
+            <scriptCode><![CDATA[
+import hou
+try:
+    from soul_tools import parm_menus
+    parm_menus.toggle_path_format(kwargs)
+except Exception as e:
+    hou.ui.displayMessage(f'SoulAssetLib — Convert Path: {e}', severity=hou.severityType.Error)
+            ]]></scriptCode>
+        </scriptItem>
+        <separatorItem>
+            <insertAfter>soul_parm_toggle_path_format</insertAfter>
+        </separatorItem>
+    </menu>
+</menuDocument>

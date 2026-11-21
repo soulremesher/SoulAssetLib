@@ -1,0 +1,362 @@
+/* Minimal — non-Houdini dark skin for JEAssetBrowser.
+   Pure QSS, no PNG assets. Double-brace placeholders are substituted from
+   theme.json token values at apply time. Every colour here is a theme token —
+   to reskin, change theme.json, not this file. */
+
+QWidget {
+    background-color: {{window_bg}};
+    color: {{text_primary}};
+}
+QWidget[role="section_card"] QWidget {
+    background: transparent;
+}
+
+/* Buttons (default) */
+QPushButton {
+    background-color: {{button_bg}};
+    border: 1px solid {{border_field}};
+    border-radius: 4px;
+    padding: 5px 12px;
+    color: {{text_primary}};
+}
+QPushButton:hover {
+    background-color: {{button_hover}};
+    border: 1px solid {{border_field_hover}};
+}
+QPushButton:pressed {
+    background-color: {{button_pressed}};
+}
+QPushButton:checked {
+    background-color: {{accent}};
+    border: 1px solid {{accent}};
+    color: {{text_on_dark}};
+}
+QPushButton:disabled {
+    color: {{text_disabled}};
+    background-color: {{popup_bg}};
+    border: 1px solid {{border_field}};
+}
+
+/* Combo boxes — XSI option-menu: squared field, inset body, distinct arrow-button zone that lights cyan on open */
+QComboBox {
+    background-color: {{input_bg}};
+    border: 1px solid {{border_field}};
+    border-radius: 0px;
+    padding: 4px 8px;
+    color: {{text_primary}};
+}
+QComboBox:hover {
+    border: 1px solid {{border_field_hover}};
+}
+QComboBox:on {
+    border: 1px solid {{accent}};
+    background-color: {{bg_sunken}};
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 17px;
+    border-left: 1px solid {{border_field}};
+    background-color: {{button_bg}};
+}
+QComboBox::drop-down:hover {
+    background-color: {{accent}};
+    border-left: 1px solid {{accent}};
+}
+QComboBox::down-arrow {
+    image: url("{{bundle_dir}}/down_arrow.svg");
+    width: 8px;
+    height: 5px;
+}
+/* The combo popup list is a top-level window the panel QSS can't reach — it's styled on the view directly via theme.combo_popup_style() (combo_popup_solid). */
+
+/* Line edit / search bar */
+QLineEdit {
+    background-color: {{input_bg}};
+    border: 1px solid {{border_field}};
+    border-radius: 4px;
+    padding: 4px 8px;
+    color: {{text_primary}};
+}
+QLineEdit:focus {
+    border: 1px solid {{accent}};
+    background-color: {{popup_bg}};
+}
+
+QTextEdit#search_edit {
+    background-color: {{input_bg}};
+    border: 1px solid {{border_field}};
+    border-radius: 4px;
+    padding: 0px 4px;
+    color: {{text_primary}};
+}
+QTextEdit#search_edit:focus {
+    border: 1px solid {{accent}};
+}
+
+/* Collection jump search — match the asset search field exactly */
+QTextEdit#collection_search {
+    background-color: {{input_bg}};
+    border: 1px solid {{border_field}};
+    border-radius: 4px;
+    padding: 0px 4px;
+    color: {{text_primary}};
+}
+QTextEdit#collection_search:focus {
+    border: 1px solid {{accent}};
+}
+/* #collection_browse paints a native combo arrow-section blit — no qss */
+
+/* Spin boxes (Scale field, numeric prefs) — match the text inputs so they
+   don't render as a light Houdini-native widget inside the dark skin. */
+QAbstractSpinBox {
+    background-color: {{input_bg}};
+    border: 1px solid {{border_field}};
+    border-radius: 4px;
+    padding: 3px 6px;
+    color: {{text_primary}};
+}
+QAbstractSpinBox:hover { border: 1px solid {{border_field_hover}}; }
+QAbstractSpinBox:focus { border: 1px solid {{accent}}; }
+/* A stylesheet on the box switches the whole widget to QSS rendering, so the
+   native step arrows vanish unless given images — supply them explicitly. */
+QAbstractSpinBox::up-button {
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 15px;
+    border-left: 1px solid {{border_field}};
+    background: transparent;
+}
+QAbstractSpinBox::down-button {
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 15px;
+    border-left: 1px solid {{border_field}};
+    background: transparent;
+}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {
+    background: {{button_hover}};
+}
+QAbstractSpinBox::up-arrow {
+    image: url("{{bundle_dir}}/up_arrow.svg");
+    width: 8px; height: 5px;
+}
+QAbstractSpinBox::down-arrow {
+    image: url("{{bundle_dir}}/down_arrow.svg");
+    width: 8px; height: 5px;
+}
+
+/* Labels */
+QLabel { background: transparent; color: {{text_secondary}}; }
+QLabel:disabled { color: {{text_disabled}}; }
+
+/* Checkboxes */
+QCheckBox { background: transparent; spacing: 8px; color: {{text_secondary}}; }
+QCheckBox:disabled { color: {{text_disabled}}; }
+QCheckBox::indicator {
+    width: 14px; height: 14px;
+    border-radius: 3px;
+    border: 1px solid {{border_field}};
+    background-color: {{input_bg}};
+}
+QCheckBox::indicator:checked {
+    background-color: {{accent}};
+    border: 1px solid {{accent}};
+}
+QCheckBox::indicator:hover { border: 1px solid {{border_field_hover}}; }
+QCheckBox::indicator:disabled {
+    background-color: {{bg_sunken}};
+    border: 1px solid {{border_subtle}};
+}
+
+/* Item-view check indicators (Collect Assets' tree) are drawn by the style,
+   not a QCheckBox, so the rules above never reach them. */
+QAbstractItemView::indicator {
+    width: 14px; height: 14px;
+    border-radius: 3px;
+    border: 1px solid {{border_field}};
+    background-color: {{input_bg}};
+}
+QAbstractItemView::indicator:checked {
+    background-color: {{accent}};
+    border: 1px solid {{accent}};
+}
+QAbstractItemView::indicator:indeterminate {
+    background-color: {{accent_disabled}};
+    border: 1px solid {{accent}};
+}
+QAbstractItemView::indicator:hover { border: 1px solid {{border_field_hover}}; }
+
+/* Asset grid + nav tree */
+QListView, QTreeView, QTreeWidget {
+    background-color: {{bg_sunken}};
+    border: 1px solid {{border_subtle}};
+    border-radius: 4px;
+    outline: none;
+    color: {{text_secondary}};
+}
+/* H22 new UI: transparent ::item/::branch falls through to Houdini's native
+   row backdrop (#2f2f2f), not the skin's well — only a solid token fill
+   suppresses it, and it also feeds PE_PanelItemViewRow (nav gutter fills). */
+QListView::item, QTreeView::item, QTreeWidget::item { background: {{bg_sunken}}; }
+/* Opaque, not the table_row_hover wash: a wash composites onto Houdini's
+   native row backdrop, which is light on a light host. */
+QListView::item:hover, QTreeView::item:hover, QTreeWidget::item:hover {
+    background: {{button_hover}};
+}
+QTreeView::branch, QTreeWidget::branch { background: {{bg_sunken}}; }
+QListView::item:selected, QTreeView::item:selected, QTreeWidget::item:selected,
+QListView::item:selected:hover, QTreeView::item:selected:hover, QTreeWidget::item:selected:hover {
+    background-color: {{accent}};
+    color: {{text_on_dark}};
+}
+/* Without these the indent zone falls through to Houdini's branch rules —
+   selected rows render half skin-accent, half Houdini. */
+QTreeView::branch:selected, QTreeWidget::branch:selected,
+QTreeView::branch:selected:hover, QTreeWidget::branch:selected:hover {
+    background-color: {{accent}};
+}
+
+/* Tabs */
+QTabWidget::pane { border: none; background: transparent; }
+QTabBar { background: transparent; }
+QTabBar::tab {
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    margin: 2px 3px;
+    padding: 6px 16px;
+    color: {{text_muted}};
+    font-weight: 500;
+}
+QTabBar::tab:selected {
+    background: rgba(255, 255, 255, 0.12);
+    color: {{text_on_dark}};
+    font-weight: bold;
+}
+QTabBar::tab:hover:!selected {
+    color: {{text_primary}};
+    background: rgba(255, 255, 255, 0.06);
+}
+
+/* Scrollbars — thin rounded handles, no arrow buttons */
+QScrollBar:vertical {
+    border: none;
+    background: {{bg_sunken}};
+    width: 10px;
+    margin: 0;
+}
+QScrollBar::handle:vertical {
+    background: {{border_field}};
+    min-height: 20px;
+    border-radius: 0px;
+}
+QScrollBar::handle:vertical:hover { background: {{border_field_hover}}; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { background: none; border: none; height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+
+QScrollBar:horizontal {
+    border: none;
+    background: {{bg_sunken}};
+    height: 10px;
+    margin: 0;
+}
+QScrollBar::handle:horizontal {
+    background: {{border_field}};
+    min-width: 20px;
+    border-radius: 0px;
+}
+QScrollBar::handle:horizontal:hover { background: {{border_field_hover}}; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { background: none; border: none; width: 0; }
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
+
+/* Tables (libraries tab) */
+QHeaderView::section {
+    background-color: {{popup_bg}};
+    color: {{text_secondary}};
+    padding: 4px 6px;
+    border: none;
+    border-right: 1px solid {{bg_sunken}};
+    border-bottom: 1px solid {{bg_sunken}};
+}
+QTableWidget {
+    background-color: {{bg_sunken}};
+    gridline-color: {{border_subtle}};
+    color: {{text_secondary}};
+    border: 1px solid {{border_subtle}};
+}
+QTableWidget::item:selected {
+    background-color: {{accent}};
+    color: {{text_on_dark}};
+}
+QWidget[role="section_card"] QTableWidget QLineEdit {
+    padding: 0px 4px;
+    border: none;
+    border-left: 2px solid {{accent}};
+    border-radius: 0px;
+    background-color: {{input_bg}};
+}
+
+/* Group boxes (prefs) */
+QGroupBox {
+    border: 1px solid {{border_subtle}};
+    border-radius: 4px;
+    margin-top: 12px;
+    padding-top: 8px;
+    color: {{text_secondary}};
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 6px;
+    color: {{text_secondary}};
+}
+
+QWidget[role="section_card"]:disabled {
+    background-color: {{bg_sunken}};
+    border-color: {{border_subtle}};
+}
+
+QComboBox:disabled,
+QLineEdit:disabled,
+QTextEdit:disabled,
+QAbstractSpinBox:disabled {
+    color: {{text_disabled}};
+    background-color: {{bg_sunken}};
+    border-color: {{border_subtle}};
+}
+
+/* Sliders */
+QSlider::groove:horizontal {
+    height: 4px;
+    background: {{button_bg}};
+    border-radius: 2px;
+}
+QSlider::handle:horizontal {
+    background: {{accent}};
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
+}
+QSlider::handle:horizontal:hover { background: {{accent_hover}}; }
+
+/* Splitter */
+QSplitter::handle { background: {{button_bg}}; }
+
+/* Context menus */
+/* second selector out-ranks the section_card transparent-children rule for menus opened from widgets inside a card */
+QMenu, QWidget[role="section_card"] QMenu {
+    background-color: {{popup_bg}};
+    border: 1px solid {{border_field}};
+    color: {{text_primary}};
+}
+QMenu::item:selected {
+    background-color: {{accent}};
+    color: {{text_on_dark}};
+}
+QMenu::separator {
+    height: 1px;
+    background: {{border_field}};
+    margin: 4px 8px;
+}

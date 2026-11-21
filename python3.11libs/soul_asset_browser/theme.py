@@ -1,0 +1,854 @@
+"""
+theme.py — centralised visual tokens and stylesheet factories.
+
+Convention: visual literals (QColor, rgb(), hex) belong only in this file. In
+widget code, prefer letting Houdini's qss cascade through (delete the override).
+Override only for painter widgets, drag-state visuals, or intentional brand
+colours.
+
+Modules with theme-derived module-level caches (e.g. `_BADGE_BG` in asset_grid,
+`_HOUDINI_ORANGE` in main_panel) MUST export a module-level `_refresh_theme()`
+function that re-derives those caches. The panel calls these on theme switch.
+See `asset_grid._refresh_theme` for the convention.
+
+Usage
+-----
+    from .theme import theme          # default dark instance
+    widget.setStyleSheet(theme.primary_btn_style())
+
+To load user overrides from a JSON sidecar:
+    theme.load('path/to/theme.json')     # mutates the singleton in-place
+    theme.reset_to_defaults()            # wipe overrides back to dataclass defaults
+"""
+
+import json
+import os
+from dataclasses import dataclass, asdict, fields
+from typing import Optional
+
+
+@dataclass
+class Theme:
+    # ------------------------------------------------------------------
+    # Brand accent — primary CTA ("Load into Scene")
+    # ------------------------------------------------------------------
+    accent:         str = '#ea8200'   # Vibrant orange matching SoulShot CTA
+    accent_hover:   str = '#f59e0b'
+    accent_pressed: str = '#c26a00'
+    accent_border:  str = '#ea8200'
+    accent_disabled: str = '#5c3800'   # dimmed accent for a disabled primary CTA (unmet prerequisite)
+
+    # ------------------------------------------------------------------
+    # Brand drop-indicator blue — drag visuals + renderer-toggle checked state
+    # ------------------------------------------------------------------
+    drop_indicator:           str = '#cc7a00'                    # full-strength move/drop indicator line
+    drop_indicator_drag_bg:   str = 'rgba(204, 122, 0, 50)'      # row tint during drag
+    drop_indicator_drag_text: str = 'rgba(220, 220, 220, 130)'   # faded text during drag
+
+    # ------------------------------------------------------------------
+    # Surface — custom containers (thumbnail well, drag highlight)
+    # ------------------------------------------------------------------
+    bg_sunken:     str = '#222'   # thumbnail well bg
+    border_subtle: str = '#555'   # thumbnail well border
+    border_hover:  str = '#777'   # drag-target border highlight (asset_tree, asset_grid)
+    card_bg:        str = 'rgba(0, 0, 0, 14)'         # prefs section backdrop tint
+    card_bg_inset:  str = 'rgba(0, 0, 0, 28)'         # deeper nested section tint
+    section_border: str = 'rgba(255, 255, 255, 18)'  # prefs section card outline
+
+    # ------------------------------------------------------------------
+    # Browse-area surface slots (theming) — None = use Houdini's native
+    # item-view / panel background (the default theme leaves all three native,
+    # so the nav rows ride Houdini-light and the grid well stays Houdini-dark).
+    # A custom theme bundle sets these to recolor the Browse panes. Applied:
+    # preview via paintEvent, grid via the list stylesheet, nav via the tree
+    # stylesheet. See UI_SYSTEM §20.
+    # ------------------------------------------------------------------
+    nav_panel_bg:     Optional[str] = None   # Browse nav-tree surface
+    grid_panel_bg:    Optional[str] = None   # asset-grid well surface
+    preview_panel_bg: Optional[str] = None   # inspector / preview surface
+    # Chip pills default to the sunken well colour; a skin whose bg_sunken
+    # approaches its panel bg must declare these or chips vanish (UI_SYSTEM §20).
+    chip_bg:          Optional[str] = None   # chip/pill face (fallback: bg_sunken)
+    chip_hover_bg:    Optional[str] = None   # chip/pill hover (fallback: border_subtle)
+
+    # ------------------------------------------------------------------
+    # Neutral chrome ramp — the surface/border/text roles a full-skin QSS
+    # bundle paints with ({{token}} in theme.qss). The default theme ships no
+    # qss and delegates chrome to Houdini, so these never render by default;
+    # they exist as a coherent, documented fallback ramp for any skin (see
+    # minimal). Darkest→lightest: bg_sunken < window_bg < input_bg < popup_bg.
+    # ------------------------------------------------------------------
+    window_bg:          str = '#2b2b2b'   # overall panel/window background (QWidget base, tab bar)
+    input_bg:           str = '#232323'   # editable field interior (line edit, search, spinbox, checkbox box)
+    button_bg:          str = '#2d333b'   # secondary button dark slate matching SoulShot
+    button_hover:       str = '#38404b'   # button face — hover
+    button_pressed:     str = '#22272e'   # button face — pressed
+    border_field:       str = '#333842'   # resting edge of inputs/buttons/combos (focus edge uses accent)
+    border_field_hover: str = '#525a68'   # brighter edge on hover; also scrollbar-handle hover fill
+    text_primary:       str = '#e0e0e0'   # main body text on a skinned panel
+    text_secondary:     str = '#c8c8c8'   # control labels / headers — below primary, above text_muted
+    text_disabled:      str = '#6a6a6a'   # disabled control text
+
+    # ------------------------------------------------------------------
+    # Text
+    # ------------------------------------------------------------------
+    text_muted:    str = '#aaa'    # muted secondary labels
+    text_faint:    str = '#8c8c8c'  # quiet micro-headers (inspector §19) — fainter than text_muted
+    text_placeholder: str = '#7a7a7a'  # input placeholder text — apply via ui_helpers.apply_placeholder_color
+    text_on_dark:  str = '#fff'   # badge fg, hover washes — always-light text on a dark painter surface
+    text_on_accent: str = '#111111'  # high contrast dark text on vibrant orange CTA (SoulShot)
+    tab_selected_bg: str = 'rgba(255, 255, 255, 26)'
+    tab_hover_bg:    str = 'rgba(255, 255, 255, 14)'
+    status_error:  str = '#e07070'  # missing-file / error state text
+    status_pending: str = '#8ab4f8'  # staged / pending-commit path colour
+    status_warning: str = '#c08060'
+    status_success: str = '#6cbf6c'
+
+    # ------------------------------------------------------------------
+    # Shape
+    # ------------------------------------------------------------------
+    border_radius: str = '4px'   # CTA corners
+
+    # ------------------------------------------------------------------
+    # Painter — badge / favorite star (asset grid)
+    # ------------------------------------------------------------------
+    badge_outline:    str = '#282828'   # badge bg (with alpha), badge text shadow, star outline
+    badge_bg_alpha:   int = 220         # badge bg fill alpha
+    star_fill:        str = '#f0c83c'
+    star_empty:       str = '#777'
+    star_button_bg_alpha: int = 205
+    # Sync indicator (synced-cache machines) — circle fill per state + glyph color
+    sync_synced_bg:   str = '#6cbf6c'   # circle fill when synced locally (matches status_success)
+    sync_remote_bg:   str = '#777777'   # circle fill when remote-only (reachable, hydrates on load)
+    sync_offline_bg:  str = '#efa42e'   # circle fill when remote unreachable — a dedicated brighter amber (a small fill needs more pop than status_warning text)
+    sync_glyph:       str = '#ffffff'   # check / cloud / warning glyph
+    # Card metadata band geometry (asset grid tiles)
+    card_pad:         int = 6           # band edge inset (sides + top/bottom)
+    card_label_gap:   int = 5           # name row -> badge row vertical gap
+    card_badge_scale: float = 0.7       # type-badge font size vs the card's host font (metric-aware, UI_SYSTEM §21)
+    chip_pad:         int = 5           # padding INSIDE a chip (type badge / sync chip)
+    chip_radius:      int = 3           # chip corner radius
+    card_radius:      int = 6           # asset card corner radius (grid tiles + drag pixmap)
+    tile_size_default: int = 96         # default grid tile size (slider initial; platform-scaled at init)
+    hover_wash_alpha:      int = 24     # palette tile hover — band wash
+    hover_wash_icon_alpha: int = 36     # palette tile hover — icon overlay wash
+    card_band_factor: int = 130         # lighter() factor for the card metadata band
+
+    # ------------------------------------------------------------------
+    # Painter — renderer-icon fallback tile
+    # ------------------------------------------------------------------
+    icon_fallback_bg: str = '#323232'
+    icon_fallback_fg: str = '#dcdcdc'
+
+    divider_subtle:         str = 'rgba(255, 255, 255, 16)'   # popup view separator
+    collapse_handle_hover:  str = 'rgba(255, 255, 255, 18)'   # painter widget — _CollapseHandle
+    popup_bg:               str = '#383838'   # solid completer/list-popup surface — overrides Houdini's default gradient that doesn't tile when scrolled
+    combo_popup_solid:      bool = False      # skin themes set True so combo popups paint popup_bg; default leaves Houdini's native dropdown alone
+
+    # ------------------------------------------------------------------
+    # Menu / popup interaction — one source for every popup we own,
+    # override per theme. One solid highlight (Houdini dropdowns keep it
+    # solid with white text); the popup highlight follows the mouse.
+    # ------------------------------------------------------------------
+    menu_hover_bg:          str = '#b36600'   # rgb(179,102,0) — Houdini's menu highlight
+    menu_selected_bg:       str = '#b36600'   # keyboard-current row — same solid highlight
+    menu_header_bg:         str = '#2c2c2c'   # group-header band, darker than popup_bg
+    popup_indent_step:      int = 14          # per-level indent in grouped popups
+
+    # ------------------------------------------------------------------
+    # Brand reference
+    # ------------------------------------------------------------------
+    houdini_orange: str = '#FF6B00'   # asset-count dot
+
+    # ------------------------------------------------------------------
+    # Spacing scale — use these in setSpacing() / setContentsMargins()
+    # ------------------------------------------------------------------
+    gap_xs:       int = 2    # tightest gaps (icon rows, dense chips)
+    gap_sm:       int = 4    # small gaps (buttons, tab bars, tight rows)
+    gap_md:       int = 6    # default form-row and toolbar spacing
+    gap_lg:       int = 8    # panel padding, card spacing
+    gap_xl:       int = 12   # section margins, generous insets
+    micro_tracking: int = 1  # absolute letter-spacing (px) for quiet micro-headers (§19)
+    panel_margin: int = 8    # standard outer panel inset (all four sides)
+
+    # ------------------------------------------------------------------
+    # Preferences tab layout
+    # ------------------------------------------------------------------
+    prefs_label_w:       int = 165   # form label column
+    prefs_label_w_tab:   int = 90    # label column inside geo-format tabs
+    prefs_label_w_col:   int = 178   # label width inside Import/USD dual-column layout (fits the longest label, "Material Assignment:")
+    prefs_label_w_pair:  int = 155   # label width inside paired Cache/Preview cards
+    prefs_ctrl_w:        int = 80    # spinbox / small fixed-width control
+    prefs_combo_w_major: int = 300   # cap for wide combos (import settings); actual flush width is content-derived, floored at prefs_combo_w_min
+    prefs_combo_w_min:   int = 150   # floor for the content-derived flush combo width
+    prefs_combo_w_util:  int = 180   # narrow combos (theme, alignment)
+    prefs_reading_label_w: int = 120
+    prefs_geometry_label_w: int = 70
+    prefs_field_min_w: int = 80
+    prefs_compact_ratio: float = 0.875
+    prefs_row_gap:       int = 8     # within-section row spacing
+    prefs_tab_row_gap:   int = 10    # row spacing inside geo-format tab content
+    prefs_section_gap:   int = 20    # between-section spacing
+    prefs_col_gap:       int = 24    # horizontal gap between Import dual columns
+    prefs_footer_gap:    int = 24    # spacing above the prefs action footer
+
+    # ------------------------------------------------------------------
+    # Toolbar sizing
+    # ------------------------------------------------------------------
+    toolbar_h_min:                int = 24    # floor for max(toolbar_h_min, fh + toolbar_h_pad)
+    toolbar_h_pad:                int = 10    # padding addend in toolbar height formula
+    toolbar_group_gap:            int = 10
+    toolbar_search_min_w:         int = 90
+    toolbar_slider_w:             int = 112   # thumbnail-size slider fixed width
+    toolbar_renderer_combo_min_w: int = 104   # renderer combo minimum width
+
+    # ------------------------------------------------------------------
+    # FlexRow / section_pair reflow is content-derived (it pairs columns
+    # whenever they fit at their natural widths), so no fixed breakpoints here.
+
+    # ------------------------------------------------------------------
+    # Splitter defaults
+    # ------------------------------------------------------------------
+    nav_pane_default_w:     int = 250
+    grid_pane_default_w:    int = 550
+    preview_pane_default_w: int = 276
+    preview_pane_min_w:     int = 160   # compressed floor on narrow screens; pane still opens at preview_pane_default_w
+    splitter_handle_w:      int = 10
+    nav_indent:             int = 20   # per-level indent in the Browse tree; also insets the top-level chevron from the edge
+    nav_chevron_gap:        int = 9    # chevron centre inset from the branch-rect right edge (drawBranches); shared by the group divider start (drawRow)
+    nav_row_h:              int = 26   # Browse-tree content row height (type / folder — dense, fits the label)
+    nav_group_gap:          int = 8    # top gutter in a library row: air above+below its group divider
+    nav_lib_row_h:          int = 34   # library row = nav_group_gap + nav_row_h, so its label area matches content rows (divider centres with equal padding)
+    nav_group_divider:      str = 'rgba(255, 255, 255, 34)'   # hairline above each library group
+
+    # ------------------------------------------------------------------
+    # Dialog / table / preview column
+    # ------------------------------------------------------------------
+    dialog_min_w:            int = 340
+    dialog_w_lg:             int = 560   # wide dialogs (multi-column forms)
+    dialog_message_w:        int = 640
+    setup_initial_w:        int = 720
+    table_row_bg:            str = 'rgba(0, 0, 0, 18)'
+    table_alt_row_bg:        str = 'rgba(0, 0, 0, 48)'   # alternating stripe — gap from table_row_bg sets the row contrast (UI_SYSTEM §7)
+    table_row_hover:         str = 'rgba(255, 255, 255, 10)'
+    table_row_selected:      str = '#b36600'   # solid — selection matches the menu highlight, not a wash
+    table_column_divider:    str = 'rgba(255, 255, 255, 10)'
+    preview_field_w:         int = 256   # fixed-width column in preview panel (combos + spinboxes)
+    preview_thumb_min:       int = 96
+    preview_tags_min_w:      int = 140
+    preview_name_min_w:      int = 20
+    preview_name_scale:      float = 1.3  # inspector asset-name size vs body (title — UI_SYSTEM §19)
+    libs_inspector_frac:     float = 0.45  # inspector pane opens at this share of the Libraries-tab width (clamped to content min/natural)
+    chip_cell_lines:         float = 2.2  # ignore-chip cell min height, in font-heights
+    notes_edit_lines:        float = 4.0  # notes editor fixed height, in font-heights
+    combo_popup_pad:         int = 20     # extra width for combo dropdown lists
+    chip_input_chars:        int = 7      # chip text-input width, in 'M' character units
+    code_font_family:         str = 'Consolas'
+
+    # ------------------------------------------------------------------
+    # Stylesheet factories
+    # ------------------------------------------------------------------
+
+    def thumbnail_style(self) -> str:
+        # Default theme: no fill, so the well (and the letterboxing around a
+        # thumbnail) tracks the host instead of pinning a sunken surface.
+        fill = '' if _native_chrome() else f'background: {self.bg_sunken}; '
+        return f'{fill}border: 1px solid {self.border_subtle};'
+
+    def field_frame_style(self, focused: bool = False) -> str:
+        """Wrapper frame for a chrome-less input. Qt has no `:focus-within`, so
+        the focused edge is toggled by `main_panel._FieldFocusFrame`."""
+        if not focused:
+            edge = self.section_border
+        else:
+            edge = self.accent if active_theme_qss() else 'palette(highlight)'
+        # Exact-class selector: a plain QFrame type selector also matches the
+        # wrapped input, QTextEdit being a QFrame subclass — hence two borders.
+        return (
+            f'.QFrame {{'
+            f' border: 1px solid {edge};'
+            f' border-radius: {self.border_radius};'
+            f'}}'
+        )
+
+    def muted_label_style(self) -> str:
+        return f'color: {self.text_muted};'
+
+    def _menu_highlight_items(self, prefix: str = '') -> str:
+        """Solid menu-token highlight for QAbstractItemView rows — one fill with
+        light text for selected, the hover token under the cursor (UI_SYSTEM
+        §15). Shared by combo and tag-completer popups; `prefix` scopes it to a
+        host widget (e.g. 'QComboBox ')."""
+        return (
+            f'{prefix}QAbstractItemView::item:selected {{'
+            f' background: {self.menu_selected_bg};'
+            f' color: {self.text_on_accent};'
+            f'}}'
+            f'{prefix}QAbstractItemView::item:hover,'
+            f'{prefix}QAbstractItemView::item:selected:hover {{'
+            f' background: {self.menu_hover_bg};'
+            f' color: {self.text_on_accent};'
+            f'}}'
+        )
+
+    def combo_style(self, font_height: int) -> str:
+        """QComboBox padding sized from current font metrics.
+
+        ``padding-right`` reserves space so item text never sits underneath
+        the native arrow at high UI scales; the combo body itself stays
+        native. The popup item rules route the highlight through the menu
+        tokens — one solid highlight with light text, replacing Houdini's
+        muted selected-under-hover tone (UI_SYSTEM §15).
+        """
+        if _native_chrome():
+            # H22+ draws combo arrows on the LEFT and any box-model rule here
+            # discards the native metrics (text renders under the arrows); its
+            # menu highlight also needs no replacement. Skins keep their rules.
+            return ''
+        pad_r = max(20, int(font_height * 1.6))
+        return (
+            f'QComboBox {{ padding-right: {pad_r}px; }}'
+            + self._menu_highlight_items('QComboBox ')
+        )
+
+    def combo_popup_style(self) -> str:
+        """Solid surface + accent highlight for a FitComboBox popup list. The
+        popup is a separate top-level window, so the panel-root QSS never
+        reaches it (a closed combo styles, the open list falls through to a
+        bare black palette) — skin themes set it on the view directly."""
+        return (
+            f'QAbstractItemView {{'
+            f' background: {self.popup_bg};'
+            f' border: 1px solid {self.border_field};'
+            f' outline: none;'
+            f'}}'
+            + self._menu_highlight_items()
+        )
+
+    def collection_search_popup_style(self) -> str:
+        # Solid surface matching the other dropdowns — Houdini's default list
+        # gradient doesn't tile when the popup scrolls (pre-22 only).
+        if _native_chrome():
+            return ''
+        return (
+            f'QAbstractItemView {{'
+            f' background: {self.popup_bg};'
+            f' border: 1px solid {self.border_subtle};'
+            f' outline: none;'
+            f'}}'
+            f'QAbstractItemView::item {{ border: none; padding: 0px; }}'
+            f'QAbstractItemView::item:selected {{ border: none; padding: 0px; }}'
+        )
+
+    def tag_completer_popup_style(self, font_height: int = None) -> str:
+        """tag: autocomplete popup. Solid bg replaces Houdini's default list
+        gradient (which leaves a cut-off band when the list scrolls, pre-22
+        only); item padding gives the text room."""
+        if _native_chrome():
+            return ''
+        pad_v = max(3, int(font_height * 0.3)) if font_height else 3
+        pad_h = max(8, int(font_height * 0.5)) if font_height else 8
+        return (
+            f'QAbstractItemView {{'
+            f' background: {self.popup_bg};'
+            f' border: 1px solid {self.border_subtle};'
+            f' outline: none;'
+            f'}}'
+            f'QAbstractItemView::item {{'
+            f' padding: {pad_v}px {pad_h}px;'
+            f' border: none;'
+            f'}}'
+            + self._menu_highlight_items()
+        )
+
+    def primary_btn_style(self, font_height: int = None) -> str:
+        """Primary CTA button. Pass font_height for HiDPI-aware padding."""
+        pad = max(6, int(font_height * 0.45)) if font_height else 6
+        return (
+            f'QPushButton {{'
+            f' background-color: {self.accent};'
+            f' color: {self.text_on_accent};'
+            f' font-weight: bold;'
+            f' border: 1px solid {self.accent_border};'
+            f' padding: {pad}px;'
+            f' border-radius: {self.border_radius};'
+            f'}}'
+            f'QPushButton:hover {{'
+            f' background-color: {self.accent_hover};'
+            f' border-color: {self.border_hover};'
+            f'}}'
+            f'QPushButton:pressed {{'
+            f' background-color: {self.accent_pressed};'
+            f' border-color: {self.accent_border};'
+            f'}}'
+            f'QPushButton:disabled {{'
+            f' background-color: {self.accent_disabled};'
+            f' color: {self.text_muted};'
+            f' border-color: {self.accent_disabled};'
+            f'}}'
+        )
+
+    def vendor_chip_style(self) -> str:
+        """Small pill marking a row as a recognized vendor source (GSG/Quixel/
+        Fab…) in the first-run folder list."""
+        return (
+            f'QLabel {{'
+            f' background: {self.card_bg_inset};'
+            f' color: {self.text_muted};'
+            f' border: 1px solid {self.section_border};'
+            f' border-radius: {self.chip_radius}px;'
+            f' padding: 1px {self.chip_pad}px;'
+            f'}}'
+        )
+
+    def remote_card_style(self) -> str:
+        """Inset card wrapping the remote-source cache field (first-run).
+        objectName-scoped so the fill doesn't cascade to child fields."""
+        return (
+            f'QFrame#remoteCard {{'
+            f' background: {self.card_bg_inset};'
+            f' border: 1px solid {self.section_border};'
+            f' border-radius: {self.border_radius};'
+            f'}}'
+        )
+
+    def link_btn_style(self) -> str:
+        """Flat accent text-link button (e.g. Select all / Clear). Uses the
+        brightest accent-family token so it reads as a link, not body text."""
+        return (
+            f'QPushButton {{ border: none; background: transparent;'
+            f' color: {self.accent_border}; padding: 0px; }}'
+            f'QPushButton:hover {{ text-decoration: underline; }}'
+            f'QPushButton:disabled {{ color: {self.text_muted}; }}'
+        )
+
+    def renderer_toggle_style(self) -> str:
+        """Checked-state overlay for the renderer toggle row in the filter
+        menu. Neutral state is intentionally left to Houdini's qss."""
+        return (
+            f'QPushButton:checked {{'
+            f' background: {self.drop_indicator};'
+            f' color: {self.text_on_accent};'
+            f' border: 1px solid {self.drop_indicator};'
+            f' border-radius: {self.border_radius};'
+            f' padding: {self.gap_sm}px {self.gap_xl - 1}px;'
+            f'}}'
+        )
+
+    def chip_style(self, font_height: int = None) -> str:
+        """Filter chip pill shape. Pass font_height for HiDPI-aware padding."""
+        pad_v = 2
+        pad_h = max(8, int(font_height * 0.6)) if font_height else 8
+        return (
+            f'QPushButton {{'
+            f' padding: {pad_v}px {pad_h}px;'
+            f' border-radius: {self.border_radius};'
+            f' background: {self.chip_bg or self.bg_sunken};'
+            f' border: none;'
+            f'}}'
+            f'QPushButton:hover {{'
+            f' background: {self.chip_hover_bg or self.border_subtle};'
+            f' border-radius: {self.border_radius};'
+            f'}}'
+        )
+
+    def chip_input_style(self) -> str:
+        return (
+            f'QLineEdit {{'
+            f' background: transparent;'
+            f' border: none;'
+            f' border-radius: {self.border_radius};'
+            f'}}'
+            f'QLineEdit:hover, QLineEdit:focus {{'
+            f' background: {self.chip_hover_bg or self.border_subtle};'
+            f' border-radius: {self.border_radius};'
+            f'}}'
+        )
+
+    def search_field_style(self) -> str:
+        skinned = bool(active_theme_qss())
+        base = ('' if skinned else
+                f'QTextEdit {{ border: 1px solid {self.border_field}; border-radius: {self.border_radius}; }}'
+                f'QTextEdit:focus {{ border: 1px solid {self.accent}; }}')
+        accent = self.accent if skinned else 'palette(highlight)'
+        return (base + 'QTextEdit#search_edit[searchActive="true"]:!focus {'
+                f' border: 1px dashed {accent}; }}')
+
+    def link_label_style(self) -> str:
+        """Clickable inline text (breadcrumb parent segments): accent colour,
+        underline on hover — muted text reads as decoration, not navigation."""
+        return (f'QLabel {{ color: {self.accent}; }}'
+                f' QLabel:hover {{ color: {self.accent_hover};'
+                f' text-decoration: underline; }}')
+
+    def subheader_label_style(self) -> str:
+        """Bold sub-section headers within a group box."""
+        return 'font-weight: bold;'
+
+    def secondary_label_style(self) -> str:
+        """Muted, slightly smaller label for low-frequency / advanced settings."""
+        return f'color: {self.text_muted}; font-size: small;'
+
+    def micro_header_style(self) -> str:
+        """Faint, small colour for the inspector's quiet section micro-headers
+        (uppercase + tracking come from ui_helpers.micro_hdr's font). UI_SYSTEM §19."""
+        return f'color: {self.text_faint}; font-size: small;'
+
+    def prefs_sep_style(self) -> str:
+        """1px low-contrast divider line for Preferences section headers."""
+        return f'background: {self.divider_subtle}; border: none;'
+
+    def disclosure_style(self) -> str:
+        """Flat arrow-only QToolButton for disclosure / collapse controls."""
+        return (
+            f'QToolButton {{ border: none; background: transparent; padding: 2px; }}'
+            f'QToolButton:hover {{ background: {self.collapse_handle_hover}; border-radius: 3px; }}'
+        )
+
+    def drag_target_border_style(self, selector: str) -> str:
+        """2px highlight border applied to a widget during drag-over."""
+        return f'{selector} {{ border: 2px solid {self.border_hover}; }}'
+
+    def panel_bg_style(self, selector: str, bg: Optional[str]) -> str:
+        """Optional Browse-surface background slot (§20) — '' when the slot is
+        unset (default theme → leave Houdini's native item-view/panel bg)."""
+        return f'{selector} {{ background: {bg}; }}' if bg else ''
+
+    def tab_bar_style(self) -> str:
+        """Modern tab bar matching Houdini 22 look and feel."""
+        return (
+            'QTabWidget::pane { border: none; background: transparent; }'
+            'QTabBar { background: transparent; qproperty-drawBase: 0; }'
+            'QTabBar::tab {'
+            ' background: transparent;'
+            f' color: {self.text_muted};'
+            ' padding: 6px 16px;'
+            f' border-radius: {self.border_radius};'
+            ' margin: 2px 3px;'
+            ' font-weight: 500;'
+            ' border: none;'
+            '}'
+            'QTabBar::tab:hover:!selected {'
+            f' color: {self.text_primary};'
+            f' background: {self.button_hover};'
+            '}'
+            'QTabBar::tab:selected {'
+            f' background: {self.button_bg};'
+            f' color: {self.text_primary};'
+            f' border-bottom: 2px solid {self.accent};'
+            ' font-weight: bold;'
+            '}'
+        )
+
+    def secondary_btn_style(self, font_height: int = None) -> str:
+        """Sleek secondary button matching Houdini theme."""
+        pad = max(4, int(font_height * 0.3)) if font_height else 4
+        return (
+            f'QPushButton {{'
+            f' background-color: {self.button_bg};'
+            f' color: {self.text_primary};'
+            f' border: 1px solid {self.border_field};'
+            f' border-radius: {self.border_radius};'
+            f' padding: {pad}px 10px;'
+            f'}}'
+            f'QPushButton:hover {{'
+            f' background-color: {self.button_hover};'
+            f' border-color: {self.border_hover};'
+            f' color: {self.text_primary};'
+            f'}}'
+            f'QPushButton:pressed {{'
+            f' background-color: {self.button_pressed};'
+            f' border-color: {self.border_field};'
+            f'}}'
+            f'QPushButton:checked {{'
+            f' background-color: {self.accent};'
+            f' color: {self.text_on_accent};'
+            f' border-color: {self.accent_border};'
+            f' font-weight: bold;'
+            f'}}'
+            f'QPushButton:disabled {{'
+            f' color: {self.text_disabled};'
+            f' background-color: {self.button_bg};'
+            f' border-color: {self.border_field};'
+            f'}}'
+        )
+
+    def checkbox_style(self) -> str:
+        """Modern checkbox matching SoulShot."""
+        return (
+            f'QCheckBox {{ background: transparent; spacing: 6px; color: {self.text_secondary}; }}'
+            f'QCheckBox::indicator {{'
+            f' width: 14px; height: 14px;'
+            f' border-radius: 3px;'
+            f' border: 1px solid {self.border_field};'
+            f' background-color: {self.input_bg};'
+            f'}}'
+            f'QCheckBox::indicator:hover {{ border-color: {self.border_hover}; }}'
+            f'QCheckBox::indicator:checked {{'
+            f' background-color: {self.accent};'
+            f' border-color: {self.accent};'
+            f'}}'
+        )
+
+    def prefs_tab_pane_style(self) -> str:
+        return self.tab_bar_style()
+
+    def popup_menu_style(self, font_height: int = None) -> str:
+        """Compact themed popup menu used for cursor-positioned map pickers."""
+        pad_v = max(4, int(font_height * 0.35)) if font_height else 5
+        pad_h = max(12, int(font_height * 0.9)) if font_height else 14
+        return (
+            f'QMenu {{'
+            f' background-color: {self.popup_bg};'
+            f' color: {self.text_primary};'
+            f' border: 1px solid {self.border_field};'
+            f' border-radius: {self.border_radius};'
+            f' padding: 4px;'
+            f'}}'
+            f'QMenu::item {{'
+            f' padding: {pad_v}px {pad_h}px;'
+            f' border-radius: 3px;'
+            f' background: transparent;'
+            f'}}'
+            f'QMenu::item:selected {{'
+            f' background-color: {self.menu_hover_bg};'
+            f' color: {self.text_on_accent};'
+            f' font-weight: bold;'
+            f'}}'
+            f'QMenu::separator {{'
+            f' height: 1px;'
+            f' background: {self.divider_subtle};'
+            f' margin: 4px 6px;'
+            f'}}'
+        )
+
+    # ------------------------------------------------------------------
+    # Persistence
+    # ------------------------------------------------------------------
+
+    def reset_to_defaults(self, derive_native: bool = True):
+        """Reset every field to the dataclass default (palette-derived on
+        H22+). Call this before loading a sparser theme JSON so prior
+        overrides don't linger. Pass derive_native=False for a skin: the
+        derivation targets tokens a skin declares only partially, so on a
+        light host its undeclared rows/washes would come back light."""
+        defaults = Theme()
+        for f in fields(defaults):   # iterate defaults so new fields are included
+            setattr(self, f.name, getattr(defaults, f.name))
+        self._last_native_fingerprint = None
+        if derive_native:
+            _derive_native_tokens(self)
+
+    def load(self, path: str):
+        """Override tokens in-place from a JSON file. Unknown keys are ignored."""
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, 'r', encoding='utf-8') as fh:
+                data = json.load(fh)
+            valid = {f.name for f in fields(self)}
+            for key, value in data.items():
+                if key in valid and isinstance(value, (str, int)):
+                    setattr(self, key, value)
+            # A skin that recolors its accent predates text_on_accent — its
+            # on-accent text was text_on_dark, not the palette-derived value.
+            if 'accent' in data and 'text_on_accent' not in data:
+                self.text_on_accent = self.text_on_dark
+        except Exception:
+            pass
+
+    def save(self, path: str):
+        """Persist current tokens to a JSON file."""
+        with open(path, 'w', encoding='utf-8') as fh:
+            json.dump(asdict(self), fh, indent=2)
+
+
+def _new_ui_active() -> bool:
+    """True on the H22+ new UI skin (user-editable themes, left-side combo
+    arrows, no popup-gradient bug). H22 can still run the deprecated old skin
+    (general.newui.val = 0), where every pre-22 trap still applies."""
+    try:
+        import hou
+        if hou.applicationVersion()[0] < 22:
+            return False
+        try:
+            return hou.getPreference('general.newui.val') != '0'
+        except Exception:
+            return True
+    except Exception:
+        return True
+
+
+def _native_chrome() -> bool:
+    """True when the default theme should leave chrome fully native: new UI
+    skin and no skin qss active."""
+    return _new_ui_active() and not active_theme_qss()
+
+
+def _derive_native_tokens(t: 'Theme') -> None:
+    """Retarget theme tokens to the live Qt palette. The new UI's themes are
+    user-editable at runtime (Edit > Color Theme); this derives colors from the
+    live application palette so that the addon dynamically matches Houdini 22."""
+    if not _new_ui_active():
+        return
+    try:
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QPalette, QColor
+    except ImportError:
+        try:
+            from PySide2.QtWidgets import QApplication
+            from PySide2.QtGui import QPalette, QColor
+        except ImportError:
+            return
+    app = QApplication.instance()
+    if app is None:
+        return
+    pal = app.palette()
+    try:
+        from hutil.qt.pluto import themes as _pluto_themes
+        mgr = _pluto_themes.globalThemeManager()
+        if mgr and getattr(mgr, 'appTheme', None):
+            p_pal = mgr.appTheme.palette()
+            if p_pal and p_pal.color(getattr(QPalette.ColorRole, 'Window', QPalette.Window)).isValid():
+                pal = p_pal
+    except Exception:
+        pass
+    try:
+        import hou
+        if hasattr(hou, 'qt') and hasattr(hou.qt, 'mainWindow'):
+            mw = hou.qt.mainWindow()
+            win_color = pal.color(getattr(QPalette.ColorRole, 'Window', QPalette.Window))
+            if mw is not None and not win_color.isValid():
+                pal = mw.palette()
+    except Exception:
+        pass
+
+    try:
+        from hutil.qt.pluto import themes as _pluto_themes
+        mgr = _pluto_themes.globalThemeManager()
+        hl = getattr(getattr(mgr, 'appTheme', None), 'highlight', None)
+        if not hl or not isinstance(hl, QColor) or not hl.isValid():
+            accent_role = getattr(QPalette.ColorRole, 'Accent', None)
+            hl = pal.color(accent_role) if accent_role is not None else pal.color(QPalette.ColorRole.Highlight)
+        if not hl.isValid() or hl.name() in ('#000000', '#ffffff'):
+            hl = pal.color(QPalette.ColorRole.Highlight)
+    except Exception:
+        hl = pal.color(QPalette.ColorRole.Highlight)
+    base = pal.color(QPalette.ColorRole.Base)
+    win = pal.color(QPalette.ColorRole.Window)
+    btn = pal.color(QPalette.ColorRole.Button)
+    text = pal.color(QPalette.ColorRole.Text)
+    win_text = pal.color(QPalette.ColorRole.WindowText)
+    shadow = pal.color(QPalette.ColorRole.Shadow)
+
+    fingerprint = (win.rgba(), base.rgba(), btn.rgba(), hl.rgba(), text.rgba(), win_text.rgba(), shadow.rgba())
+    if fingerprint == getattr(t, '_last_native_fingerprint', None):
+        return
+    t._last_native_fingerprint = fingerprint
+
+    is_light = win.lightnessF() > 0.5
+
+    t.window_bg       = win.name()
+    t.input_bg        = base.name()
+    t.button_bg       = btn.name()
+    t.button_hover    = btn.lighter(115).name() if not is_light else btn.darker(108).name()
+    t.button_pressed  = btn.darker(115).name() if not is_light else btn.darker(118).name()
+    t.text_primary    = text.name()
+    t.text_secondary  = win_text.name()
+    t.border_field    = win.darker(120).name() if not is_light else win.darker(135).name()
+    t.border_subtle   = win.darker(115).name() if not is_light else win.darker(125).name()
+    t.border_hover    = hl.name() if hl.isValid() else (win.lighter(130).name() if not is_light else win.darker(160).name())
+    t.bg_sunken       = base.darker(110).name() if not is_light else shadow.name()
+
+    hl_name = hl.name() if hl.isValid() else '#ea8200'
+    t.accent          = hl_name
+    t.accent_hover    = hl.lighter(112).name() if hl.isValid() else '#f59e0b'
+    t.accent_pressed  = hl.darker(125).name() if hl.isValid() else '#c26a00'
+    t.accent_border   = hl.lighter(125).name() if hl.isValid() else '#ea8200'
+    t.accent_disabled = hl.darker(190).name() if hl.isValid() else '#5c3800'
+    if hl.lightnessF() > 0.45 or hl_name.lower() in ('#ea8200', '#f59e0b', '#b36600', '#ff6b00'):
+        t.text_on_accent = '#111111'
+    else:
+        t.text_on_accent = pal.color(QPalette.ColorRole.HighlightedText).name() if pal.color(QPalette.ColorRole.HighlightedText).isValid() else '#ffffff'
+    t.drop_indicator  = hl_name
+    t.drop_indicator_drag_bg = f'rgba({hl.red()}, {hl.green()}, {hl.blue()}, 50)'
+    t.menu_hover_bg     = hl_name
+    t.menu_selected_bg  = hl_name
+    t.table_row_selected = hl_name
+    t.popup_bg        = base.name()
+    t.menu_header_bg  = win.darker(110).name() if not is_light else win.lighter(105).name()
+    t.houdini_orange  = hl_name
+
+    if is_light:
+        t.text_muted       = text.lighter(170).name()
+        t.text_faint       = text.lighter(210).name()
+        t.text_placeholder = text.lighter(220).name()
+        t.text_disabled    = pal.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
+        t.icon_fallback_fg = text.lighter(170).name()
+        t.table_row_bg     = 'rgba(0, 0, 0, 30)'
+        t.table_alt_row_bg = 'rgba(0, 0, 0, 80)'
+        t.card_bg          = 'rgba(0, 0, 0, 20)'
+        t.card_bg_inset    = 'rgba(0, 0, 0, 40)'
+        t.table_row_hover  = 'rgba(0, 0, 0, 40)'
+        t.table_column_divider = 'rgba(0, 0, 0, 50)'
+        t.nav_group_divider    = 'rgba(0, 0, 0, 120)'
+        t.section_border       = 'rgba(0, 0, 0, 60)'
+        t.tab_selected_bg      = t.button_bg
+        t.tab_hover_bg         = t.button_hover
+    else:
+        t.text_muted       = QColor(text).darker(130).name()
+        t.text_faint       = QColor(text).darker(160).name()
+        t.text_placeholder = QColor(text).darker(150).name()
+        t.text_disabled    = pal.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
+        t.icon_fallback_fg = '#dcdcdc'
+        t.table_row_bg     = 'rgba(0, 0, 0, 18)'
+        t.table_alt_row_bg = 'rgba(0, 0, 0, 48)'
+        t.card_bg          = 'rgba(0, 0, 0, 14)'
+        t.card_bg_inset    = 'rgba(0, 0, 0, 28)'
+        t.table_row_hover  = 'rgba(255, 255, 255, 10)'
+        t.table_column_divider = 'rgba(255, 255, 255, 10)'
+        t.nav_group_divider    = 'rgba(255, 255, 255, 34)'
+        t.section_border       = 'rgba(255, 255, 255, 18)'
+        t.tab_selected_bg      = t.button_bg
+        t.tab_hover_bg         = t.button_hover
+
+    t.chip_bg = t.bg_sunken
+    t.chip_hover_bg = t.border_subtle
+
+
+# Houdini's panel hot-reload sometimes loads this module twice in one process
+# (different sys.modules entries reachable via different import paths). To keep
+# every importer pointing at THE SAME singleton — so a `theme.load()` call from
+# main_panel is visible to preview_panel — store the instance on `builtins`.
+# builtins is genuinely process-wide; module-level globals are not.
+import builtins as _bi
+_KEY = '_SoulAssetBrowser_theme_singleton'
+if not hasattr(_bi, _KEY):
+    _fresh = Theme()
+    _derive_native_tokens(_fresh)
+    setattr(_bi, _KEY, _fresh)
+else:
+    # Propagate any new default fields and update the class reference so that
+    # method changes (e.g. chip_style) take effect after a hot-reload without
+    # losing user-overridden field values.
+    _existing = getattr(_bi, _KEY)
+    _defaults = Theme()
+    for _f in fields(_defaults):
+        if not hasattr(_existing, _f.name):
+            setattr(_existing, _f.name, getattr(_defaults, _f.name))
+    _existing.__class__ = Theme
+theme: Theme = getattr(_bi, _KEY)
+
+_QSS_KEY = '_SoulAssetBrowser_active_qss'
+
+
+def active_theme_qss() -> str:
+    """Compiled panel-root QSS for the active theme bundle ('' for default / a
+    bundle that ships none). main_panel._apply_theme caches it here so standalone
+    top-level dialogs (Relink, Collect) — which the panel QSS can't cascade into —
+    can inherit the skin chrome without a reference to the running panel."""
+    return getattr(_bi, _QSS_KEY, '')
+
+
+def set_active_theme_qss(qss: str) -> None:
+    setattr(_bi, _QSS_KEY, qss)

@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Sublayered under a pack model for its thumbnail render. Intensities are
+# measured, not chosen: 1.0/2.5 puts a KB3D building at mean luminance 0.52 with
+# no blown pixels, where husk's --autoheadlight alone renders it near-black
+# (a headlight falls off over the hundreds of units a kit model spans).
+def DomeLight "__soul_thumb_dome__"
+{
+    float inputs:intensity = 1.0
+}
+
+def DistantLight "__soul_thumb_key__"
+{
+    float inputs:intensity = 2.5
+    float inputs:angle = 10
+    double3 xformOp:rotateXYZ = (-40, -35, 0)
+    uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+}

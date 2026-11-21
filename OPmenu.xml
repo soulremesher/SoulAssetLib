@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?><menuDocument>
+    <menu>
+        <separatorItem/>
+        
+        <scriptItem id="soul_asset_browser_save_asset">
+            <label>Save Asset [Soul]</label>
+            <scriptCode><![CDATA[
+import hou
+panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+if panel is None:
+    hou.ui.displayMessage(
+        'Soul Asset Browser is not open.\nOpen the panel first, then try again.',
+        severity=hou.severityType.Warning,
+    )
+else:
+    panel.save_asset(node=kwargs.get('node'))
+            ]]></scriptCode>
+        </scriptItem>
+
+        <scriptItem id="soul_update_asset">
+            <label>Update Asset [Soul]</label>
+            <scriptCode><![CDATA[
+import hou
+panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+if panel is None:
+    hou.ui.displayMessage(
+        'Soul Asset Browser is not open.\nOpen the panel first, then try again.',
+        severity=hou.severityType.Warning,
+    )
+else:
+    panel.update_asset(node=kwargs.get('node'))
+            ]]></scriptCode>
+        </scriptItem>
+
+        <scriptItem id="soul_save_preset">
+            <label>Save Preset [Soul]...</label>
+            <scriptCode><![CDATA[
+import hou
+panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+if panel is None:
+    hou.ui.displayMessage(
+        'Soul Asset Browser is not open.\nOpen the panel first, then try again.',
+        severity=hou.severityType.Warning,
+    )
+else:
+    panel.save_preset(node=kwargs.get('node'))
+            ]]></scriptCode>
+        </scriptItem>
+    </menu>
+</menuDocument>

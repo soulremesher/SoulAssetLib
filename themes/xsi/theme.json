@@ -1,0 +1,37 @@
+{
+  "accent":           "#4f97ad",
+  "accent_hover":     "#5da7bd",
+  "accent_pressed":   "#3f7a8c",
+  "accent_border":    "#4f97ad",
+  "accent_disabled":  "#33505a",
+  "combo_popup_solid": true,
+  "drop_indicator":   "#6fb8cf",
+  "drop_indicator_drag_bg": "rgba(111, 184, 207, 55)",
+  "houdini_orange":   "#a9c6ce",
+  "badge_outline":    "#1c1c1c",
+  "icon_fallback_bg": "#3d3d3d",
+
+  "window_bg":        "#3a3a3a",
+  "bg_sunken":        "#262626",
+  "grid_panel_bg":    "#262626",
+  "input_bg":         "#2e2e2e",
+  "popup_bg":         "#464646",
+
+  "button_bg":        "#4a4a4a",
+  "button_hover":     "#575757",
+  "button_pressed":   "#333333",
+
+  "border_subtle":    "#222222",
+  "border_field":     "#5a5a5a",
+  "border_field_hover": "#787878",
+
+  "text_primary":     "#eaeaea",
+  "text_secondary":   "#cccccc",
+  "text_disabled":    "#6e6e6e",
+
+  "card_band_factor": 160,
+  "menu_hover_bg":    "#4f97ad",
+  "menu_selected_bg": "#4f97ad",
+  "menu_header_bg":   "#2a2a2a",
+  "table_row_selected": "#4f97ad"
+}

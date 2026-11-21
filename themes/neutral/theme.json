@@ -1,0 +1,39 @@
+{
+  "accent":           "#5f6672",
+  "accent_hover":     "#6d7480",
+  "accent_pressed":   "#4e545e",
+  "accent_border":    "#5f6672",
+  "accent_disabled":  "#3a3d43",
+  "combo_popup_solid": true,
+  "drop_indicator":   "#8c9096",
+  "drop_indicator_drag_bg": "rgba(140, 144, 150, 50)",
+  "houdini_orange":   "#b6bbc2",
+  "badge_outline":    "#1a1a1a",
+  "icon_fallback_bg": "#333333",
+
+  "window_bg":        "#2f2f2f",
+  "bg_sunken":        "#2b2b2b",
+  "grid_panel_bg":    "#2b2b2b",
+  "chip_bg":          "#3a3a3a",
+  "chip_hover_bg":    "#464646",
+  "input_bg":         "#292929",
+  "popup_bg":         "#363636",
+
+  "button_bg":        "#3a3a3a",
+  "button_hover":     "#464646",
+  "button_pressed":   "#505050",
+
+  "border_subtle":    "#333333",
+  "border_field":     "#484848",
+  "border_field_hover": "#626262",
+
+  "text_primary":     "#e4e4e4",
+  "text_secondary":   "#cccccc",
+  "text_disabled":    "#5f5f5f",
+
+  "card_band_factor": 160,
+  "menu_hover_bg":    "#5f6672",
+  "menu_selected_bg": "#5f6672",
+  "menu_header_bg":   "#292929",
+  "table_row_selected": "#5f6672"
+}

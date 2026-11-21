@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menuDocument>
+  <menu>
+    <scriptItem id="soulassetlib_library_source">
+      <label>SoulAssetLib Library</label>
+      <scriptCode><![CDATA[
+import hou
+from soul_asset_browser import usd_catalog
+if usd_catalog.show_in_gallery() is None:
+    hou.ui.displayMessage('SoulAssetLib data source is not loaded (restart Houdini after installing SoulAssetLib).',
+                          severity=hou.severityType.Warning)
+      ]]></scriptCode>
+    </scriptItem>
+  </menu>
+</menuDocument>

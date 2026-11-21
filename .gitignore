@@ -1,0 +1,22 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local runtime state & databases
+asset_tags.sqlite3*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+user_libraries.json
+
+# OS / editor / temporary files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.log
+*.tmp
+*.bak
