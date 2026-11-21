@@ -7,7 +7,7 @@ from . import blend
 class BlendDialog(QtWidgets.QDialog):
     def __init__(self, sources=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('SoulAssetLib - Blender to USD')
+        self.setWindowTitle('SoulAssetLib - Blender to FBX')
         self.resize(780, 530)
         self.sources = [str(p) for p in sources or []]
         self.results = {}
@@ -16,7 +16,7 @@ class BlendDialog(QtWidgets.QDialog):
         self.auto_import = False
         self.settings = QtCore.QSettings('SoulAssetLib', 'BlenderConversion')
         layout = QtWidgets.QVBoxLayout(self)
-        description = QtWidgets.QLabel('Save a USD beside each Blender model, with dependencies in a hidden sibling folder.\nOriginals stay untouched. Standard materials transfer; procedural shaders are not baked.')
+        description = QtWidgets.QLabel('Save a self-contained FBX (embedded textures) beside each Blender model.\nOriginals stay untouched. Standard materials transfer; procedural shaders are not baked.')
         description.setWordWrap(True)
         layout.addWidget(description)
         self.exe = QtWidgets.QLineEdit(self.settings.value('executable', blend.detect_blender()))

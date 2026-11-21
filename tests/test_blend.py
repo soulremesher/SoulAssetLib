@@ -30,7 +30,7 @@ class BlendTests(unittest.TestCase):
     def fake_process(self, args, **kwargs):
         request = json.loads(Path(args[-1]).read_text())
         output = Path(request['output'])
-        output.write_bytes(b'USD payload')
+        output.write_bytes(b'FBX payload')
         (output.parent / 'conversion.json').write_text(json.dumps({
             'mesh_count': 1, 'dependencies': [blend.stamp(self.source)]}))
         class Process:
@@ -45,8 +45,8 @@ class BlendTests(unittest.TestCase):
             self.assertEqual(launch.call_count, 1)
             second = blend.convert(self.source, self.exe, self.cache, force=True)
             self.assertEqual(first, second)
-            self.assertEqual(Path(first), self.source.with_suffix('.usd'))
-            self.assertEqual(len(list(self.cache.rglob('model.usdc'))), 2)
+            self.assertEqual(Path(first), self.source.with_suffix('.fbx'))
+            self.assertEqual(len(list(self.cache.rglob('model.fbx'))), 2)
             self.assertTrue(Path(first).exists())
             self.assertEqual(blend.cached(self.source, self.exe, self.cache), second)
         self.source.write_bytes(b'changed source')
@@ -72,13 +72,13 @@ class BlendTests(unittest.TestCase):
         output.write_bytes(b'damaged')
         self.assertIsNone(blend.cached(self.source, self.exe, self.cache))
 
-    def test_existing_user_usd_is_preserved(self):
-        original = self.source.with_suffix('.usd')
-        original.write_text('user USD')
+    def test_existing_user_fbx_is_preserved(self):
+        original = self.source.with_suffix('.fbx')
+        original.write_text('user FBX')
         with patch.object(blend.subprocess, 'Popen', side_effect=self.fake_process):
             output = blend.convert(self.source, self.exe, self.cache)
-        self.assertEqual(original.read_text(), 'user USD')
-        self.assertEqual(Path(output).name, 'asset_soul.usd')
+        self.assertEqual(original.read_text(), 'user FBX')
+        self.assertEqual(Path(output).name, 'asset_soul.fbx')
 
     def test_edited_publication_is_not_overwritten(self):
         with patch.object(blend.subprocess, 'Popen', side_effect=self.fake_process):
@@ -88,7 +88,7 @@ class BlendTests(unittest.TestCase):
                 blend.convert(self.source, self.exe, self.cache, force=True)
         self.assertEqual(output.read_text(), 'manual edit')
 
-    def test_library_shows_source_usd_and_material(self):
+    def test_library_shows_source_fbx_and_material(self):
         from soul_asset_browser.libraries.generic import GenericLibraryProvider
         (self.root / 'asset_diff_1k.jpg').write_bytes(b'image')
         (self.root / 'asset_rough_1k.jpg').write_bytes(b'image')
@@ -97,24 +97,17 @@ class BlendTests(unittest.TestCase):
         entries = GenericLibraryProvider(name='test', root=str(self.root)).scan()
         names = {e.name for e in entries}
         self.assertIn('asset (.blend)', names)
-        self.assertIn('asset (.usd)', names)
+        self.assertIn('asset (.fbx)', names)
         self.assertTrue(any(e.asset_type == 'pbr' for e in entries))
-        self.assertFalse(any('model.usdc' in e.metadata.get('file', '') for e in entries))
+        self.assertFalse(any('model.fbx' in e.metadata.get('file', '') for e in entries))
 
-    def test_published_usd_resolves_hidden_geometry(self):
-        try:
-            from pxr import Usd, UsdGeom
-        except ImportError:
-            self.skipTest('OpenUSD runtime unavailable')
+    def test_published_fbx_copies_staged_payload(self):
         folder = self.cache / 'generation'
         folder.mkdir(parents=True)
-        stage = Usd.Stage.CreateNew(str(folder / 'model.usdc'))
-        UsdGeom.Xform.Define(stage, '/Asset')
-        UsdGeom.Mesh.Define(stage, '/Asset/Mesh')
-        stage.GetRootLayer().Save()
-        public = blend.publish(self.source, folder)
-        composed = Usd.Stage.Open(public)
-        self.assertTrue(composed.GetPrimAtPath('/Asset/Mesh').IsA(UsdGeom.Mesh))
+        (folder / 'model.fbx').write_bytes(b'Kaydara FBX binary  ')
+        public = Path(blend.publish(self.source, folder))
+        self.assertEqual(public, self.source.with_suffix('.fbx'))
+        self.assertEqual(public.read_bytes(), b'Kaydara FBX binary  ')
 
     def test_failure_does_not_publish_cache(self):
         class Process:

@@ -43,17 +43,24 @@ def main():
     if missing:
         raise ValueError('Missing source dependencies: ' + '; '.join(missing[:10]))
     stamps = [[p, Path(p).stat().st_size, Path(p).stat().st_mtime_ns] for p in sorted(dependencies)]
-    properties = bpy.ops.wm.usd_export.get_rna_type().properties.keys()
-    options = dict(filepath=str(output), check_existing=False, selected_objects_only=False,
-                   visible_objects_only=False, export_animation=False, export_materials=True,
-                   generate_preview_surface=True, export_uvmaps=True, export_normals=True,
-                   export_textures=True, export_textures_mode='NEW', relative_paths=True,
-                   export_lights=False, export_cameras=False, convert_world_material=False,
-                   root_prim_path='/Asset', convert_orientation=True,
-                   export_global_up_selection='Y', export_global_forward_selection='NEGATIVE_Z')
-    result = bpy.ops.wm.usd_export(**{k: v for k, v in options.items() if k in properties})
+    properties = bpy.ops.export_scene.fbx.get_rna_type().properties.keys()
+    options = dict(
+        filepath=str(output),
+        check_existing=False,
+        use_selection=False,
+        use_visible=False,
+        bake_anim=False,
+        object_types={'MESH'},
+        use_mesh_modifiers=True,
+        mesh_smooth_type='FACE',
+        path_mode='COPY',
+        embed_textures=True,
+        axis_up='Y',
+        axis_forward='-Z',
+    )
+    result = bpy.ops.export_scene.fbx(**{k: v for k, v in options.items() if k in properties})
     if 'FINISHED' not in result:
-        raise RuntimeError('USD exporter did not finish.')
+        raise RuntimeError('FBX exporter did not finish.')
     for path, size, mtime in stamps:
         stat = Path(path).stat()
         if (stat.st_size, stat.st_mtime_ns) != (size, mtime):
@@ -61,7 +68,7 @@ def main():
     (output.parent / 'conversion.json').write_text(json.dumps({
         'source': str(source), 'blender_version': bpy.app.version_string,
         'mesh_count': len(meshes), 'dependencies': stamps,
-        'materials': 'USD Preview Surface; arbitrary procedural shaders are not baked.'}, indent=2))
+        'materials': 'Self-contained FBX with embedded textures; arbitrary procedural shaders are not baked.'}, indent=2))
 
 
 if __name__ == '__main__':

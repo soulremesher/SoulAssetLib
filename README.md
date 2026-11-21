@@ -24,7 +24,7 @@
 
 ## Overview
 
-**SoulAssetLib** integrates directly into SideFX Houdini as a Python Panel (`SoulAssetBrowser`) and menu suite (`SoulAssetLib`, `File → Save Incremental [Soul]`). It unifies local user libraries, third-party vendor catalogs, live `.sbsar` parameter editing and PBR baking, native Houdini node/material network snapshots, HDA discovery, Blender-to-USD conversion, and dependency relinking/collection into one workflow without polluting your environment with mandatory global root variables.
+**SoulAssetLib** integrates directly into SideFX Houdini as a Python Panel (`SoulAssetBrowser`) and menu suite (`SoulAssetLib`, `File → Save Incremental [Soul]`). It unifies local user libraries, Poly Haven & Substance integration, live `.sbsar` parameter editing and PBR baking, native Houdini node/material network snapshots, HDA discovery, Blender-to-FBX conversion, and dependency relinking/collection into one workflow without polluting your environment with mandatory global root variables.
 
 ---
 
@@ -33,7 +33,7 @@
 ### Multi-Library Asset Browser
 - **Local, Substance & Poly Haven Catalogs**: Browse local project/user folders, OBJ+MTL sets, Substance `.sbsar` archives, and Poly Haven assets in one unified grid.
 - **Poly Haven Direct Downloads**: Download HDRIs (`.exr`/`.hdr`), texture maps, and models directly into any selected writable library root without extra addon-forced asset/resolution nesting (see [docs/POLYHAVEN.md](docs/POLYHAVEN.md)).
-- **Persistent Asset Identity, Tagging & Project Collections**: SQLite-backed tag indexing (`asset_tags.sqlite3`), project-scoped collections, search/type/tag filters, and stable asset identity tracking across revisions.
+- **Persistent Asset Identity & Tagging**: SQLite-backed tag indexing (`asset_tags.sqlite3`), search/type/tag filters, and stable asset identity tracking across revisions.
 - **Live Filesystem Watching**: Debounced directory watchers keep asset trees and flat views synchronized in place without blocking the UI thread.
 - **Houdini-Adaptive UI Styling**: Automatically derives UI colors and painter tokens from the active SideFX Houdini theme and palette.
 
@@ -47,8 +47,8 @@
 - **Automatic Library HDA Registration**: Recursively indexes `.hda`, `.hdalc`, `.hdanc`, `.otl`, `.otllc`, and `.otlnc` files within enabled libraries using a bounded startup walk budget plus background scan completion.
 - **Exact Definition Selection & Recipes**: Loading an HDA card selects that exact file's definition so stale same-named operators in other libraries do not shadow it. Houdini Data recipe libraries install into Houdini's native Recipes menus.
 
-### Blender-to-USD Conversion Pipeline
-- Automatically discovers `.blend` assets and converts them on demand (or in background batches with cancellation and per-file error reporting) to sibling `.usd` files with USD Preview Surface materials for direct Houdini / Solaris import.
+### Blender-to-FBX Conversion Pipeline
+- Automatically discovers `.blend` assets and converts them on demand (or in background batches with cancellation and per-file error reporting) to self-contained sibling `.fbx` files with embedded textures for direct Houdini / Solaris import.
 
 ---
 
@@ -110,7 +110,7 @@ Copy [`SoulAssetLib.json`](SoulAssetLib.json) into `$HOUDINI_USER_PREF_DIR/packa
 | Category | Supported Formats & Integrations |
 | --- | --- |
 | **Libraries & Sources** | Local/User folders, Poly Haven, Substance (`.sbsar`), OBJ+MTL |
-| **3D Geometry & Scenes** | `.usd`, `.usda`, `.usdc`, `.usdz`, `.bgeo`, `.bgeo.sc`, `.fbx`, `.obj`+`.mtl`, `.vdb`, `.blend` (via USD conversion) |
+| **3D Geometry & Scenes** | `.usd`, `.usda`, `.usdc`, `.usdz`, `.bgeo`, `.bgeo.sc`, `.fbx`, `.obj`+`.mtl`, `.vdb`, `.blend` (via FBX conversion) |
 | **Materials & Textures** | `.sbsar`, PBR texture sets, OpenPBR / Karma / MaterialX / Shader networks, `.exr`, `.hdr`, `.png`, `.jpg`, `.tif` |
 | **Houdini Native** | `.hda`, `.hdalc`, `.hdanc`, `.otl`, `.otllc`, `.otlnc`, Houdini Recipes, JSON node/network snapshots, `.ase` palettes |
 
@@ -149,7 +149,7 @@ SoulAssetLib/
 └── python3.11libs/
     ├── soul_asset_browser/          # Browser UI, SBSAR editor, OpenPBR shader & readers
     ├── soul_dragdrop/               # Drag-and-drop import/update service
-    ├── soul_pipeline/               # Material presets, Blender->USD, relink/collect
+    ├── soul_pipeline/               # Material presets, Blender->FBX, relink/collect
     └── soul_tools/                  # Incremental save, project vars, scene/USD deps
 ```
 

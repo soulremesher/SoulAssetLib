@@ -1400,6 +1400,10 @@ class PreviewPanel(QWidget):
         from . import usd_baker
         file_path = entry.metadata.get('file', '')
         ext = os.path.splitext(file_path)[1].lower() if file_path else ''
+        if ext == '.fbx':
+            self._fill_kv_grid(self._usd_grid, self._usd_grid_host, [])
+            self._usd_wrap.setVisible(False)
+            return
         is_native_usd = ext in ('.usd', '.usda', '.usdc', '.usdz')
         cache_path = None  # None → cache concept N/A (native USD, materials, …)
         if entry.uses_plant_geo():

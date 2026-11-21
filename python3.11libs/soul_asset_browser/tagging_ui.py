@@ -197,7 +197,6 @@ class TaggingMixin:
             from .asset_identity import IdentityStore
             aliases = IdentityStore().aliases()
             self._tag_store.migrate_keys(aliases)
-            self._project_store.migrate_keys(aliases)
             self._tag_index = TagIndex(entries, self._tag_store.assignments())
             self._tag_counts_cache = None
 
@@ -371,18 +370,4 @@ class TaggingMixin:
                     QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes:
                 self._tag_store.delete_view(name)
                 self._tags_views_refresh()
-        self._tags_guard(operation)
-
-    def _tags_collection(self):
-        def operation():
-            if not self._tags_active():
-                raise ValueError('Enter a tag filter first. This command snapshots matches across active indexed libraries.')
-            entries = self._tags_filter_entries(self._active_entries)
-            name_q, tag_queries = self._parse_search(self._search.toPlainText())
-            keys = {asset_key(e) for e in entries if e.asset_type != 'folder' and self._entry_matches(e, name_q, tag_queries)}
-            name, ok = QtWidgets.QInputDialog.getText(self, 'Snapshot tag results', '{} matches across active libraries. Collection name:'.format(len(keys)))
-            if ok:
-                identifier = self._project_store.create(name, keys)
-                self._project_refresh(identifier)
-                self._apply_filter()
         self._tags_guard(operation)

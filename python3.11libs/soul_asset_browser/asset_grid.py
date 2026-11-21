@@ -3317,33 +3317,6 @@ class AssetGridWidget(QWidget):
                 act_delete = menu.addAction(
                     'Delete {} {}…'.format(len(deletable_entries), term))
 
-        # Convert FBX to USD action for writable FBX assets
-        def _entry_has_fbx(e):
-            if not is_writable_library(getattr(e, 'library', None)):
-                return False
-            md = getattr(e, 'metadata', None) or {}
-            f = md.get('file', '')
-            if f and f.lower().endswith('.fbx') and os.path.isfile(f):
-                return True
-            folder = getattr(e, 'folder_path', None) or ''
-            if folder and os.path.isdir(folder):
-                try:
-                    for name in os.listdir(folder):
-                        if name.lower().endswith('.fbx'):
-                            full = os.path.join(folder, name)
-                            if os.path.isfile(full):
-                                return True
-                except OSError:
-                    pass
-            return False
-
-        fbx_entries = [e for e in selected_entries if _entry_has_fbx(e)]
-        act_convert_usd = None
-        if fbx_entries:
-            menu.addSeparator()
-            fbx_lbl = 'Convert to USD' if len(fbx_entries) == 1 else f'Convert {len(fbx_entries)} Assets to USD'
-            act_convert_usd = menu.addAction(fbx_lbl)
-
         act_clear_cache = None
         act_make_offline = None
 
@@ -3384,50 +3357,11 @@ class AssetGridWidget(QWidget):
             thumb_entries.append(e)
 
         act_thumb = None
-        act_set_thumb = None
         if thumb_entries:
             menu.addSeparator()
             label = ('Generate Thumbnail' if len(thumb_entries) == 1
                      else 'Generate {} Thumbnails'.format(len(thumb_entries)))
             act_thumb = menu.addAction(label)
-            # Single asset only; materials key on renderer+cache_key, so skip them.
-            if len(thumb_entries) == 1:
-                e = thumb_entries[0]
-                at = getattr(e, 'asset_type', None)
-                md = e.metadata or {}
-                is_geo_tree = at == 'node_tree' and not md.get('node_tree_meta', {}).get('renderer')
-                has_source = bool(md.get('file') or (md.get('channels') or {}).get('basecolor'))
-                if has_source and (at in ('model', 'hdri', 'texture', 'atlas') or is_geo_tree):
-                    act_set_thumb = menu.addAction('Set Thumbnail…')
-
-        # Generated-thumbnail entries: those whose preview_path lives under
-        # a generated preview cache. Offer "Open Thumbnail Folder" + "Delete".
-        gen_thumb_entries = []
-        gen_seen = set()
-        from .hdri_preview import is_generated_preview
-        for it in candidate_items:
-            e = it.data(_USER_ROLE)
-            if e is None:
-                continue
-            pp = getattr(e, 'preview_path', None)
-            if not pp or not os.path.isfile(pp):
-                continue
-            if not is_generated_preview(pp, self._cache_root):
-                continue
-            key = os.path.normpath(pp)
-            if key in gen_seen:
-                continue
-            gen_seen.add(key)
-            gen_thumb_entries.append(e)
-
-        act_open_thumb_dir = None
-        act_delete_thumb   = None
-        if gen_thumb_entries:
-            menu.addSeparator()
-            act_open_thumb_dir = menu.addAction('Open Thumbnail Folder')
-            del_label = ('Delete Thumbnail' if len(gen_thumb_entries) == 1
-                         else 'Delete {} Thumbnails'.format(len(gen_thumb_entries)))
-            act_delete_thumb = menu.addAction(del_label)
 
         # USD bake cache: each asset type has its own cache-path rule.
         # Every variant writes to ``<base>/usd/<stem>/<stem>.usd`` plus
@@ -3592,17 +3526,8 @@ class AssetGridWidget(QWidget):
             self.cache_clear_requested.emit(cache_clear_entries)
         elif act_thumb is not None and action == act_thumb:
             self.thumbnail_generate_requested.emit(thumb_entries)
-        elif act_set_thumb is not None and action == act_set_thumb:
-            self.thumbnail_set_requested.emit(thumb_entries[0])
-        elif act_open_thumb_dir is not None and action == act_open_thumb_dir:
-            fs_utils.open_in_file_manager(os.path.dirname(os.path.normpath(
-                gen_thumb_entries[0].preview_path)))
-        elif act_delete_thumb is not None and action == act_delete_thumb:
-            self.thumbnail_delete_requested.emit(gen_thumb_entries)
         elif act_delete_usd is not None and action == act_delete_usd:
             self._delete_usd_caches(usd_cache_paths, usd_single_files)
-        elif act_convert_usd is not None and action == act_convert_usd:
-            self.convert_fbx_requested.emit(fbx_entries)
         elif act_mat_presets is not None and action == act_mat_presets:
             self.material_presets_requested.emit(entry)
 

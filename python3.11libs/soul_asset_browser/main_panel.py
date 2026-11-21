@@ -2104,7 +2104,6 @@ class AssetBrowserPanel(QWidget):
             'soul_asset_browser.sbsar_editor',
             'soul_asset_browser.preview_panel',
             'soul_asset_browser.project_collections',
-            'soul_asset_browser.project_collections_ui',
             # Reload main_panel last so all from-imports resolve to fresh classes
             'soul_asset_browser.main_panel',
         ]
@@ -2301,12 +2300,11 @@ def _unregister_drop_consumer(consumer):
         pass
 
 
-from .project_collections_ui import ProjectCollectionsMixin
 from .tagging_ui import TaggingMixin
 from .library_watch import LibraryWatchMixin
 
 
-class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, QWidget):
+class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
     """All browser UI and logic. Replaced entirely on each hot-reload."""
 
     _sbsar_bake_done = Signal(str, object, str)
@@ -2724,7 +2722,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                 return min(widget.maximumWidth(),
                            max(widget.minimumWidth(), widget.sizeHint().width()))
 
-            right_fixed = _w(self._btn_reload) + (_w(self._btn_save_asset) if hasattr(self, '_btn_save_asset') else 0) + self._search.minimumWidth()
+            right_fixed = _w(self._btn_reload) + self._search.minimumWidth()
             optional = [self._size_slider, self._btn_flat, self._btn_view,
                         self._btn_browse, self._btn_favorites, self._btn_filter]
 
@@ -3054,25 +3052,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
     def _build_browse_tab(self) -> QWidget:
         tab = QWidget()
         layout = self._tab_root_layout(tab)
-        proj_bar = self._build_project_collections(_PACKAGE_ROOT)
-        layout.addWidget(proj_bar)
         self._build_tagging(_PACKAGE_ROOT)
-
-        # Compact secondary actions integrated onto project bar
         self._live_index_enabled = True
-        self._live_index_button = QPushButton('Live index')
-        self._live_index_button.setToolTip('Continuously re-index assets as files change on disk')
-        self._live_index_button.setCheckable(True)
-        self._live_index_button.setChecked(True)
-        self._live_index_button.toggled.connect(self._toggle_live_index)
-
-        if proj_bar.layout() is not None:
-            proj_bar.layout().addWidget(self._live_index_button)
-        else:
-            preset_actions = QHBoxLayout()
-            preset_actions.addWidget(self._live_index_button)
-            preset_actions.addStretch()
-            layout.addLayout(preset_actions)
 
         def _toolbar_group() -> QHBoxLayout:
             row = QHBoxLayout()
@@ -3204,15 +3185,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._size_slider.valueChanged.connect(self._on_thumb_size_changed)
         size_tools.addWidget(self._size_slider)
 
-        self._btn_save_asset = QPushButton()
-        self._btn_save_asset.setToolTip('Save selected node(s) as asset')
-        _save_icon = self._houdini_icon('BUTTONS_save') or self._houdini_icon('COMMON_save')
-        if _save_icon and not _save_icon.isNull():
-            self._btn_save_asset.setIcon(_save_icon)
-        else:
-            self._btn_save_asset.setText('Save')
-        self._btn_save_asset.clicked.connect(lambda: self._on_save_asset())
-        utility_tools.addWidget(self._btn_save_asset)
         utility_tools.addWidget(self._btn_reload)
         toolbar.addLayout(search_tools, stretch=1)
         toolbar.addLayout(browse_tools)
@@ -3221,10 +3193,10 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         toolbar.addLayout(utility_tools)
 
         for _w in (self._search,
-                   self._btn_filter, self._btn_favorites, self._btn_reload, self._btn_save_asset,
+                   self._btn_filter, self._btn_favorites, self._btn_reload,
                    self._btn_browse, self._btn_flat, self._btn_view):
             _w.setFixedHeight(_th)
-        for _w in (self._btn_favorites, self._btn_reload, self._btn_save_asset, self._btn_flat, self._btn_view):
+        for _w in (self._btn_favorites, self._btn_reload, self._btn_flat, self._btn_view):
             _w.setFixedWidth(_th)
 
         layout.addLayout(toolbar)
@@ -3531,7 +3503,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         _lbl_path.setStyleSheet(theme.muted_label_style())
         insp_inner.addWidget(_lbl_path)
         self._insp_path_edit = _InspectorPathEdit()
-        self._insp_path_edit.setToolTip('Library folder path')
+        self._insp_path_edit.setToolTip('Library folder path (always shown as the resolved absolute path)')
         self._insp_path_edit.setMinimumWidth(0)
         self._insp_path_edit.setSizePolicy(_SP_IGNORED, _SP_PREFERRED)
         _path_field_row = QHBoxLayout()
@@ -3541,137 +3513,15 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._insp_path_chooser = self._make_directory_chooser_button()
         _path_field_row.addWidget(self._insp_path_chooser)
         insp_inner.addLayout(_path_field_row)
-        _path_btn_row = QHBoxLayout()
-        _path_btn_row.setSpacing(theme.gap_sm)
-        _path_btn_row.setContentsMargins(0, 0, 0, 0)
-        _path_btn_size = max(theme.toolbar_h_min, fm.height() + theme.toolbar_h_pad)
-        self._insp_relative_btn = QPushButton('Use Relative Path')
-        self._insp_relative_btn.setFixedHeight(_path_btn_size)
-        self._insp_relative_btn.setToolTip('Convert to a $VAR-relative path so the config is portable across machines — pick the variable when more than one matches')
-        _path_btn_row.addWidget(self._insp_relative_btn)
-        self._insp_slash_btn = QPushButton('/')
-        self._insp_slash_btn.setFixedSize(_path_btn_size, _path_btn_size)
-        self._insp_slash_btn.setToolTip('Toggle between forward slashes and backslashes')
-        _path_btn_row.addWidget(self._insp_slash_btn)
-        _path_btn_row.addStretch()
-        insp_inner.addLayout(_path_btn_row)
         variable_label = QLabel('Houdini Variable')
         variable_label.setStyleSheet(theme.muted_label_style())
         insp_inner.addWidget(variable_label)
         self._insp_variable_edit = QLineEdit()
         self._insp_variable_edit.setPlaceholderText('LIBX')
-        self._insp_variable_edit.setToolTip('Variable used for this library. Its folder binding is saved on this computer.')
+        self._insp_variable_edit.setToolTip('Type a Houdini variable name (e.g. LIBX) to bind it to this folder and use $VAR paths automatically.')
         self._insp_variable_edit.editingFinished.connect(self._edit_library_variable)
         insp_inner.addWidget(self._insp_variable_edit)
-        insp_inner.addSpacing(theme.gap_xl)
-
-        self._insp_readonly_chk = _check_row(
-            insp_inner, 'Read-Only Library',
-            'Treat this library as managed externally or read-only.\n'
-            'Disables folder drag-move, new folder, delete, and drops.')
-
-        self._insp_enabled_chk = _check_row(
-            insp_inner, 'Enabled on This Machine',
-            'Enable this library on this computer.\n'
-            'Saved locally on this machine only — your synced library list is unchanged.\n'
-            'Stored in: {}'.format(os.path.normpath(machine_config.machine_json_path())))
-
-        self._insp_expand_chk = _check_row(
-            insp_inner, 'Expand in Nav Tree',
-            'Expand this library in the nav tree on load.\n'
-            'Uncheck to start collapsed.')
-
-        self._insp_cache_chk = _check_row(
-            insp_inner, 'Enable On-Demand Caching',
-            'Enable local, on-demand caching/copying of assets from a remote root.')
-
-        self._lbl_remote_path = QLabel('Remote Source Root')
-        self._lbl_remote_path.setStyleSheet(theme.muted_label_style())
-        insp_inner.addWidget(self._lbl_remote_path)
-
-        self._insp_remote_path_edit = _InspectorPathEdit()
-        self._insp_remote_path_edit.setToolTip('The master/remote location (e.g. NAS) to pull from. The library Path above is the local cache.')
-        self._insp_remote_path_edit.setMinimumWidth(0)
-        self._insp_remote_path_edit.setSizePolicy(_SP_IGNORED, _SP_PREFERRED)
-
-        _remote_path_field_row = QHBoxLayout()
-        _remote_path_field_row.setSpacing(theme.gap_sm)
-        _remote_path_field_row.setContentsMargins(0, 0, 0, 0)
-        _remote_path_field_row.addWidget(self._insp_remote_path_edit, 1)
-        self._insp_remote_path_chooser = self._make_remote_directory_chooser_button()
-        _remote_path_field_row.addWidget(self._insp_remote_path_chooser)
-        insp_inner.addLayout(_remote_path_field_row)
-
-        self._insp_cloud_label = QLabel('Cloud-synced — files download automatically when you use them.')
-        self._insp_cloud_label.setStyleSheet(theme.muted_label_style())
-        self._insp_cloud_label.setWordWrap(True)
-        self._insp_cloud_label.setVisible(False)
-        insp_inner.addWidget(self._insp_cloud_label)
-
-        self._insp_cache_note = QLabel(
-            "This machine reads this library directly. Turn on 'On-Demand Caching "
-            "on This Machine' in Preferences to pull from the remote instead.")
-        self._insp_cache_note.setStyleSheet(theme.muted_label_style())
-        self._insp_cache_note.setWordWrap(True)
-        self._insp_cache_note.setVisible(False)
-        insp_inner.addWidget(self._insp_cache_note)
-
-        _measure_row = QHBoxLayout()
-        _measure_row.setSpacing(theme.gap_sm)
-        _measure_row.setContentsMargins(0, 0, 0, 0)
-        self._insp_cache_size_label = QLabel('Local files: —')
-        self._insp_cache_size_label.setStyleSheet(theme.muted_label_style())
-        self._insp_cache_size_label.setToolTip(
-            "Total size of everything under this library's local path — the local "
-            'cache and any always-local files together.')
-        _measure_row.addWidget(self._insp_cache_size_label)
-        _measure_row.addStretch()
-        self._insp_measure_btn = QPushButton('Measure')
-        self._insp_measure_btn.setToolTip(
-            "Measure the total size of this library's local files.")
-        _measure_row.addWidget(self._insp_measure_btn)
-        self._insp_evict_btn = QPushButton('Make Online-only…')
-        self._insp_evict_btn.setToolTip(
-            'Remove this library\'s local copies to free up space — files stay '
-            'on the NAS and re-download when used.')
-        _measure_row.addWidget(self._insp_evict_btn)
-        insp_inner.addLayout(_measure_row)
-        for _w in (self._insp_cache_size_label, self._insp_measure_btn, self._insp_evict_btn):
-            _w.setVisible(False)
-
-        insp_inner.addSpacing(theme.gap_xl)
-
-        _lbl_ignore = QLabel('Ignore Pattern')
-        _lbl_ignore.setStyleSheet(theme.muted_label_style())
-        insp_inner.addWidget(_lbl_ignore)
-        self._insp_ignore_chips = _IgnoreChipsCell()
-        self._insp_ignore_chips.setMinimumHeight(int(fm.height() * theme.chip_cell_lines))
-        _frm_ignore = QFrame()
-        _frm_ignore.setStyleSheet(theme.field_frame_style())
-        _frm_ignore_vl = QVBoxLayout(_frm_ignore)
-        _frm_ignore_vl.setContentsMargins(theme.gap_sm, theme.gap_xs, theme.gap_sm, theme.gap_xs)
-        _frm_ignore_vl.setSpacing(0)
-        _frm_ignore_vl.addWidget(self._insp_ignore_chips)
-        self._field_focus_bindings = [
-            _FieldFocusFrame(_frm_ignore, self._insp_ignore_chips.focus_widget())]
-        insp_inner.addWidget(_frm_ignore)
-        insp_inner.addSpacing(theme.gap_md)
-
-        _lbl_ignore_dirs = QLabel('Ignore Directories')
-        _lbl_ignore_dirs.setStyleSheet(theme.muted_label_style())
-        insp_inner.addWidget(_lbl_ignore_dirs)
-        self._insp_ignore_dirs_chips = _IgnoreChipsCell()
-        self._insp_ignore_dirs_chips.setMinimumHeight(int(fm.height() * theme.chip_cell_lines))
-        _frm_ignore_dirs = QFrame()
-        _frm_ignore_dirs.setStyleSheet(theme.field_frame_style())
-        _frm_ignore_dirs_vl = QVBoxLayout(_frm_ignore_dirs)
-        _frm_ignore_dirs_vl.setContentsMargins(theme.gap_sm, theme.gap_xs, theme.gap_sm, theme.gap_xs)
-        _frm_ignore_dirs_vl.setSpacing(0)
-        _frm_ignore_dirs_vl.addWidget(self._insp_ignore_dirs_chips)
-        self._field_focus_bindings.append(
-            _FieldFocusFrame(_frm_ignore_dirs, self._insp_ignore_dirs_chips.focus_widget()))
-        insp_inner.addWidget(_frm_ignore_dirs)
-        insp_inner.addSpacing(theme.gap_xl)
+        insp_inner.addSpacing(theme.gap_lg)
 
         _lbl_notes = QLabel('Notes')
         _lbl_notes.setStyleSheet(theme.muted_label_style())
@@ -3686,8 +3536,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         _frm_notes_vl.setContentsMargins(theme.gap_xs, theme.gap_xs, theme.gap_xs, theme.gap_xs)
         _frm_notes_vl.setSpacing(0)
         _frm_notes_vl.addWidget(self._insp_notes)
-        self._field_focus_bindings.append(
-            _FieldFocusFrame(_frm_notes, self._insp_notes))
+        self._field_focus_bindings = [
+            _FieldFocusFrame(_frm_notes, self._insp_notes)]
         self._register_theme_restyle('field_frames', lambda: [
             b.refresh() for b in self._field_focus_bindings])
         insp_inner.addWidget(_frm_notes)
@@ -3696,28 +3546,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         insp_vl.addWidget(insp_card)
         insp_vl.addStretch()
 
-        self._insp_readonly_chk.toggled.connect(
-            lambda checked: self._mutate_lib_field(self._inspector_row, 'read_only', checked)
-        )
-        self._insp_expand_chk.toggled.connect(
-            lambda checked: self._mutate_lib_field(self._inspector_row, 'auto_expand', checked)
-        )
-        self._insp_cache_chk.toggled.connect(self._on_cache_chk_toggled)
-        self._insp_measure_btn.clicked.connect(self._on_measure_cache_clicked)
-        self._insp_evict_btn.clicked.connect(self._on_evict_library_clicked)
-        self._insp_enabled_chk.toggled.connect(self._on_enabled_chk_toggled)
         self._insp_path_edit.editingFinished.connect(self._finish_inspector_path_edit)
         self._insp_path_edit.escaped.connect(self._cancel_inspector_path_edit)
-        self._insp_remote_path_edit.editingFinished.connect(self._finish_inspector_remote_path_edit)
-        self._insp_remote_path_edit.escaped.connect(self._cancel_inspector_remote_path_edit)
-        self._insp_relative_btn.clicked.connect(self._toggle_inspector_path_form)
-        self._insp_slash_btn.clicked.connect(self._toggle_path_slashes)
-        self._insp_ignore_chips.patternsChanged.connect(
-            lambda: self._mutate_lib_field(self._inspector_row, 'ignore', self._insp_ignore_chips.to_text())
-        )
-        self._insp_ignore_dirs_chips.patternsChanged.connect(
-            lambda: self._mutate_lib_field(self._inspector_row, 'ignore_dirs', self._insp_ignore_dirs_chips.to_text())
-        )
         self._notes_save_timer = QTimer(self)
         self._notes_save_timer.setSingleShot(True)
         self._notes_save_timer.setInterval(400)
@@ -3810,29 +3640,11 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._lib_btn_down = btn_down
         btn_row.addLayout(order_row)
 
-        self._insp_relative_btn.setStyleSheet(theme.secondary_btn_style())
-        self._insp_slash_btn.setStyleSheet(theme.secondary_btn_style())
-        self._insp_measure_btn.setStyleSheet(theme.secondary_btn_style())
-        self._insp_evict_btn.setStyleSheet(theme.secondary_btn_style())
         self._register_theme_restyle('lib_buttons', self._restyle_lib_buttons)
 
         btn_row.addStretch()
 
-        startup_lbl = QLabel('Startup')
-        startup_lbl.setStyleSheet(theme.muted_label_style())
-        btn_row.addWidget(startup_lbl)
-
-        self._startup_combo = _FitComboBox()
-        self._startup_combo.setMaximumWidth(theme.prefs_combo_w_major)
-        self._startup_combo.setToolTip(
-            'Select a collection to auto-select on next open.\n'
-            'Populated from the current nav tree after each scan.'
-        )
-        self._startup_combo.currentTextChanged.connect(self._on_startup_combo_changed)
-        btn_row.addWidget(self._startup_combo)
-
         layout.addLayout(btn_row)
-        self._refresh_startup_combo()
 
         root.addWidget(content)
         return tab
@@ -4052,17 +3864,12 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             self._user_libs[row][key] = value
             self._save_user_libs_config()
         # remote_root / synced_cache_mode change WHAT gets scanned, so force a rescan — they're no longer part of the cache identity (kept machine-neutral for cross-machine reuse).
-        def _deferred_reload(force_rescan=False, refresh_combo=False):
+        def _deferred_reload(force_rescan=False):
             self._load_libraries(force=force_rescan)
-            if refresh_combo:
-                self._refresh_startup_combo()
 
         if key in ('ignore', 'ignore_dirs', 'remote_root', 'synced_cache_mode'):
             QTimer.singleShot(0, lambda: _deferred_reload(force_rescan=True))
-        elif key == 'name':
-            QTimer.singleShot(0, lambda: _deferred_reload(refresh_combo=True))
-        elif key in ('path', 'read_only', 'trust_cache_on_reload'):
-            # trust_cache_on_reload: rebuilds providers so the nav-tree menu's setChecked() (reads the provider, not this dict) isn't stale.
+        elif key in ('name', 'path', 'read_only', 'trust_cache_on_reload'):
             QTimer.singleShot(0, _deferred_reload)
         elif key == 'auto_expand':
             self._apply_expand_map()
@@ -4101,8 +3908,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         if self._all_entries:
             self._nav_tree.set_entries(self._all_entries, expand_map=self._expand_map(), favorites_keys=self._favorites,
                                    skipped_dirs=self._tree_skipped_dirs())
-            self._refresh_startup_combo()
-            self._refresh_collection_combo()
 
     def _toggle_lib_inspector(self) -> None:
         if self._inspector_row < 0 or not self._insp_pane.isVisible():
@@ -4425,68 +4230,17 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             self._inspector_row = -1
             return
         entry = self._user_libs[row]
-        self._insp_variable_edit.setText(entry.get('variable', ''))
-        for w in (self._insp_readonly_chk, self._insp_expand_chk, self._insp_path_edit,
-                  self._insp_ignore_chips, self._insp_ignore_dirs_chips, self._insp_notes,
-                  self._insp_cache_chk, self._insp_remote_path_edit, self._insp_enabled_chk):
+        for w in (self._insp_path_edit, self._insp_variable_edit, self._insp_notes):
             w.blockSignals(True)
-        self._insp_readonly_chk.setChecked(bool(entry.get('read_only', False)))
-        self._insp_enabled_chk.setChecked(entry.get('name', '') not in self._disabled_libs)
         path = entry.get('path', '')
-        self._insp_path_edit.setText(path)
-        self._insp_path_edit.setToolTip(path)
+        abs_path = self._expand_path(path) or path
+        self._insp_path_edit.setText(abs_path)
+        self._insp_path_edit.setToolTip(abs_path)
         self._insp_path_edit.setCursorPosition(0)
-        self._refresh_path_chooser(path)
-        self._refresh_path_slash_button(path)
-        self._refresh_path_form_button(path)
-        self._insp_expand_chk.setChecked(entry.get('auto_expand', True))
-
-        # On-demand caching is offered for every library — a user might keep
-        # a read-only vendor library on a NAS. We only ever read the remote
-        # source and write the local cache, so the read-only contract holds.
-        cache_enabled = bool(entry.get('synced_cache_mode', False))
-        is_cloud = self._is_under_cloud_root(self._expand_path(entry.get('path', '')))
-        machine_on = _ondemand_cache_allowed()
-        for w in (self._insp_cache_chk, self._lbl_remote_path,
-                  self._insp_remote_path_edit, self._insp_remote_path_chooser):
-            w.setVisible(not is_cloud)
-        self._insp_cloud_label.setVisible(is_cloud)
-        self._insp_cache_note.setVisible(not is_cloud and cache_enabled and not machine_on)
-        self._cancel_measure_worker()
-        self._insp_cache_size_label.setText('Local files: —')
-        _show_cache_tools = not is_cloud and cache_enabled and machine_on
-        for w in (self._insp_cache_size_label, self._insp_measure_btn, self._insp_evict_btn):
-            w.setVisible(_show_cache_tools)
-        self._insp_cache_chk.setChecked(cache_enabled)
-        self._insp_cache_chk.setEnabled(machine_on)
-        self._insp_cache_chk.setToolTip(
-            'Enable local, on-demand caching/copying of assets from a remote root.'
-            if machine_on else
-            "On-demand caching is off on this machine — enable 'On-Demand Caching "
-            "on This Machine' in Preferences.")
-        remote_path = entry.get('remote_root', '')
-        derived = '' if remote_path else self._lib_effective_remote(entry)
-        conflict = self._lib_cache_conflict(entry) if cache_enabled else ''
-        self._insp_remote_path_edit.setText(remote_path)
-        self._insp_remote_path_edit.setPlaceholderText(derived)
-        self._insp_remote_path_edit.setToolTip(
-            'On-demand caching is off for this library: {}.'.format(conflict) if conflict else
-            remote_path or
-            ('Derived from $SOULASSETLIB_ASSETS_REMOTE: {} — set a path here to override.'.format(derived) if derived else
-             'The master/remote location (e.g. NAS) to pull from — the library Path above is the local cache.'))
-        self._insp_remote_path_edit.setCursorPosition(0)
-        self._refresh_remote_path_chooser(remote_path or derived)
-
-        self._insp_remote_path_edit.setEnabled(machine_on and cache_enabled)
-        self._insp_remote_path_chooser.setEnabled(machine_on and cache_enabled)
-        self._lbl_remote_path.setEnabled(machine_on and cache_enabled)
-
-        self._insp_ignore_chips.set_text(entry.get('ignore', ''))
-        self._insp_ignore_dirs_chips.set_text(entry.get('ignore_dirs', ''))
+        self._refresh_path_chooser(abs_path)
+        self._insp_variable_edit.setText(entry.get('variable', ''))
         self._insp_notes.setPlainText(entry.get('notes', ''))
-        for w in (self._insp_readonly_chk, self._insp_expand_chk, self._insp_path_edit,
-                  self._insp_ignore_chips, self._insp_ignore_dirs_chips, self._insp_notes,
-                  self._insp_cache_chk, self._insp_remote_path_edit, self._insp_enabled_chk):
+        for w in (self._insp_path_edit, self._insp_variable_edit, self._insp_notes):
             w.blockSignals(False)
         self._insp_pane.setVisible(True)
         if hasattr(self, '_lib_splitter'):
@@ -4554,35 +4308,49 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         if self._inspector_row < 0:
             return
         current = self._user_libs[self._inspector_row].get('path', '')
-        self._insp_path_edit.setText(current)
-        self._insp_path_edit.setToolTip(current)
+        abs_path = self._expand_path(current) or current
+        self._insp_path_edit.setText(abs_path)
+        self._insp_path_edit.setToolTip(abs_path)
         self._insp_path_edit.setCursorPosition(0)
         self._insp_path_edit.clearFocus()
+
+    def _set_inspector_folder(self, new_path: str) -> None:
+        row = self._inspector_row
+        if row < 0 or not new_path:
+            return
+        entry = self._user_libs[row]
+        var = (entry.get('variable') or '').strip()
+        if var:
+            self._apply_library_path_settings(row, variable=var, folder=new_path, use_relative=True)
+        else:
+            self._mutate_lib_field(row, 'path', new_path)
 
     def _commit_inspector_path_edit(self) -> None:
         if self._inspector_row < 0:
             return
         updated = self._insp_path_edit.text().strip()
         current = self._user_libs[self._inspector_row].get('path', '')
-        if updated and updated != current:
-            self._mutate_lib_field(self._inspector_row, 'path', updated)
+        displayed = self._expand_path(current) or current
+        if updated and os.path.normpath(updated) != os.path.normpath(displayed):
+            self._set_inspector_folder(updated)
         else:
-            self._insp_path_edit.setText(current)
-            self._insp_path_edit.setToolTip(current)
+            self._insp_path_edit.setText(displayed)
+            self._insp_path_edit.setToolTip(displayed)
             self._insp_path_edit.setCursorPosition(0)
 
     def _on_inspector_path_chosen(self, path: str) -> None:
         if self._inspector_row < 0 or not path:
             return
-        self._mutate_lib_field(self._inspector_row, 'path', os.path.normpath(path))
+        self._set_inspector_folder(os.path.normpath(path))
 
     def _browse_inspector_path_fallback(self):
         if self._inspector_row < 0:
             return
         current = self._user_libs[self._inspector_row].get('path', '')
-        path = QFileDialog.getExistingDirectory(self, 'Select Library Folder', current)
+        start = self._expand_path(current) or current
+        path = QFileDialog.getExistingDirectory(self, 'Select Library Folder', start)
         if path:
-            self._mutate_lib_field(self._inspector_row, 'path', os.path.normpath(path))
+            self._set_inspector_folder(os.path.normpath(path))
 
     def _refresh_path_slash_button(self, path: str) -> None:
         self._insp_slash_btn.setText(_path_slash_marker(path))
@@ -4615,10 +4383,13 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         row = self._inspector_row
         if row < 0:
             return
-        text = self._insp_variable_edit.text().strip()
+        text = self._insp_variable_edit.text().strip().lstrip('$')
         if text == self._user_libs[row].get('variable', ''):
             return
-        self._apply_library_path_settings(row, variable=text, use_relative=bool(text))
+        folder = (self._insp_path_edit.text().strip()
+                  or self._expand_path(self._user_libs[row].get('path', '')))
+        self._apply_library_path_settings(
+            row, variable=text, folder=folder or None, use_relative=bool(text))
 
     def _apply_library_path_settings(self, row, variable=None, folder=None, use_relative=None):
         from . import library_paths
@@ -4636,6 +4407,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                 machine_config.save(previous_cfg)
                 raise OSError('Could not save library settings.')
             library_paths.install(self._user_libs, cfg)
+            self._EXPAND_PATH_CACHE.clear()
             self._refresh_lib_row(row)
             self._refresh_inspector_fields()
             self._loader.set_path_roots(self._current_path_roots())
@@ -8836,11 +8608,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             self._lib_btn_add.setStyleSheet(theme.primary_btn_style())
         for btn in (getattr(self, '_lib_btn_remove', None),
                     getattr(self, '_lib_btn_up', None),
-                    getattr(self, '_lib_btn_down', None),
-                    getattr(self, '_insp_relative_btn', None),
-                    getattr(self, '_insp_slash_btn', None),
-                    getattr(self, '_insp_measure_btn', None),
-                    getattr(self, '_insp_evict_btn', None)):
+                    getattr(self, '_lib_btn_down', None)):
             if btn is not None:
                 btn.setStyleSheet(theme.secondary_btn_style())
 
@@ -9163,63 +8931,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._pref_simple_import = None
         self._pref_split_pieces = None
 
-        # ─── Caching ─────────────────────────────────────────────────────────
-        cache_sec = _section(layout, 'Caching')
-        cache_form = _form()
-
-        # Headless compatibility controls for removed options
-        self._ondemand_machine_chk = _pref_check('On-Demand', _ondemand_cache_allowed(), '', None)
-        self._trust_cloud_cache_chk = _pref_check('Trust Cloud', _cloud_cache_trusted(), '', None)
-        self._pref_prefetch = _pref_check('Prefetch', self._prefetch_enabled, '', None)
-        self._pref_cache = QLineEdit()
-        self._pref_cache.setText(self._thumbnail_cache_path)
-        self._pref_label_align = _FitComboBox()
-        self._pref_preview_simple_sphere = _pref_check('Simple Sphere', False, '', None)
-        self._pref_preview_use_hdri = _pref_check('Use HDRI', False, '', None)
-        self._pref_preview_hdri_path = QLineEdit()
-
-        self._btn_cache = QPushButton('Generate / Cache All Thumbnails')
-        self._btn_cache.setToolTip(
-            'Generate missing HDRI/texture previews and cache existing images.\n'
-            'Missing model/material previews use the configured renderer.\n'
-            'Unavailable sources and conversion failures are reported.')
-        self._btn_cache.clicked.connect(self._start_cache)
-        self._btn_clear_cache = QPushButton('Clear Cache')
-        self._btn_clear_cache.setToolTip('Deletes all cached and generated thumbnails.')
-        self._btn_clear_cache.clicked.connect(self._clear_cache)
-        self._btn_cache.setMinimumWidth(self._btn_cache.sizeHint().width())
-        self._btn_clear_cache.setMinimumWidth(self._btn_clear_cache.sizeHint().width())
-
-        self._pref_auto_thumbnails = _pref_check(
-            'Auto-generate on Save', self._auto_thumbnails,
-            'Automatically render a geometry thumbnail when a 3D asset is\n'
-            'saved into the browser via "Save Asset…". Right-click →\n'
-            'Generate Thumbnail remains available regardless of this setting.',
-            self._apply_import_settings)
-
-        cache_btns_layout = QHBoxLayout()
-        cache_btns_layout.setContentsMargins(0, 0, 0, 0)
-        cache_btns_layout.setSpacing(theme.gap_md)
-        cache_btns_layout.addWidget(self._btn_cache)
-        cache_btns_layout.addWidget(self._btn_clear_cache)
-        cache_btns_layout.addStretch(1)
-
-        cache_sec.addLayout(cache_btns_layout)
-        cache_sec.addSpacing(theme.gap_sm)
-        cache_sec.addWidget(self._pref_auto_thumbnails)
-
-        self._cache_label = QLabel('')
-        self._cache_label.setObjectName('cache_label')
-        self._cache_label.setStyleSheet(theme.muted_label_style())
-        self._register_theme_restyle('cache_label',
-            lambda: self._restyle_widget(self._cache_label, theme.muted_label_style()))
-        self._cache_label.setVisible(False)
-        self._cache_label.setWordWrap(True)
-        sp = self._cache_label.sizePolicy()
-        sp.setVerticalPolicy(QSizePolicy.Policy.Preferred if _PYSIDE6 else QSizePolicy.Preferred)
-        self._cache_label.setSizePolicy(sp)
-        cache_sec.addWidget(self._cache_label)
-
         # ─── Poly Haven ──────────────────────────────────────────────────────
         from .polyhaven_paths import PREFERRED_MAP_CHOICES as _PH_MAPS
         ph_sec = _section(layout, 'Poly Haven')
@@ -9319,6 +9030,53 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         sub_sec.addSpacing(theme.gap_sm)
         sub_sec.addWidget(self._pref_sub_delete_archive)
 
+        # ─── Caching ─────────────────────────────────────────────────────────
+        cache_sec = _section(layout, 'Caching')
+
+        # Headless compatibility controls for removed options
+        self._ondemand_machine_chk = _pref_check('On-Demand', _ondemand_cache_allowed(), '', None)
+        self._trust_cloud_cache_chk = _pref_check('Trust Cloud', _cloud_cache_trusted(), '', None)
+        self._pref_prefetch = _pref_check('Prefetch', self._prefetch_enabled, '', None)
+        self._pref_cache = QLineEdit()
+        self._pref_cache.setText(self._thumbnail_cache_path)
+        self._pref_label_align = _FitComboBox()
+        self._pref_preview_simple_sphere = _pref_check('Simple Sphere', False, '', None)
+        self._pref_preview_use_hdri = _pref_check('Use HDRI', False, '', None)
+        self._pref_preview_hdri_path = QLineEdit()
+
+        self._btn_cache = QPushButton('Generate Cache')
+        self._btn_cache.setToolTip(
+            'Generate missing HDRI/texture previews and cache existing images.\n'
+            'Missing model/material previews use the configured renderer.\n'
+            'Unavailable sources and conversion failures are reported.')
+        self._btn_cache.clicked.connect(self._start_cache)
+        self._btn_clear_cache = QPushButton('Clear Cache')
+        self._btn_clear_cache.setToolTip('Deletes all cached and generated thumbnails.')
+        self._btn_clear_cache.clicked.connect(self._clear_cache)
+        self._btn_cache.setMinimumWidth(self._btn_cache.sizeHint().width())
+        self._btn_clear_cache.setMinimumWidth(self._btn_clear_cache.sizeHint().width())
+
+        cache_btns_layout = QHBoxLayout()
+        cache_btns_layout.setContentsMargins(0, 0, 0, 0)
+        cache_btns_layout.setSpacing(theme.gap_md)
+        cache_btns_layout.addWidget(self._btn_cache)
+        cache_btns_layout.addWidget(self._btn_clear_cache)
+        cache_btns_layout.addStretch(1)
+
+        cache_sec.addLayout(cache_btns_layout)
+
+        self._cache_label = QLabel('')
+        self._cache_label.setObjectName('cache_label')
+        self._cache_label.setStyleSheet(theme.muted_label_style())
+        self._register_theme_restyle('cache_label',
+            lambda: self._restyle_widget(self._cache_label, theme.muted_label_style()))
+        self._cache_label.setVisible(False)
+        self._cache_label.setWordWrap(True)
+        sp = self._cache_label.sizePolicy()
+        sp.setVerticalPolicy(QSizePolicy.Policy.Preferred if _PYSIDE6 else QSizePolicy.Preferred)
+        self._cache_label.setSizePolicy(sp)
+        cache_sec.addWidget(self._cache_label)
+
         # ─── Edition (absent from beta zips together with the module) ─────────
         _resets = [
             (self._pref_obj_networks_dir,         lambda: self._pref_obj_networks_dir.setText('')),
@@ -9328,7 +9086,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             (self._pref_sub_models_dir,           lambda: self._pref_sub_models_dir.setText('')),
             (self._pref_sub_textures_dir,         lambda: self._pref_sub_textures_dir.setText('')),
             (self._pref_sub_hdris_dir,            lambda: self._pref_sub_hdris_dir.setText('')),
-            (self._pref_auto_thumbnails,          lambda: self._pref_auto_thumbnails.setChecked(True)),
         ]
         for w, fn in _resets:
             if w is not None:
@@ -11558,7 +11315,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                 self._nav_tree.select_first_library()
         finally:
             self._nav_tree.blockSignals(blocked)
-        self._refresh_startup_combo()
         self._refresh_collection_combo()
         self._nav_entries = self._nav_tree.selected_entries()
         self._nav_tree.restore_scroll_position(nav_scroll)
@@ -11901,7 +11657,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             self._pref_instancing_sop_mode.currentData()
             or DEFAULT_SOP_MODE)
         self._ask_scatter_pieces = self._pref_ask_scatter_pieces.isChecked()
-        self._auto_thumbnails = self._pref_auto_thumbnails.isChecked()
+        self._auto_thumbnails = True
         new_show_counts = self._pref_show_nav_counts.isChecked()
         if new_show_counts != self._show_nav_counts:
             self._show_nav_counts = new_show_counts
@@ -12060,7 +11816,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             self._pref_general_networks_dir.setText('')
         if hasattr(self, '_pref_materials_dir') and self._pref_materials_dir is not None:
             self._pref_materials_dir.setText('')
-        self._pref_auto_thumbnails.setChecked(True)
+        self._auto_thumbnails = True
         self._pref_show_nav_counts.setChecked(True)
         self._pref_show_counter.setChecked(True)
         self._pref_prefer_16bit.setChecked(False)
@@ -12111,25 +11867,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._apply_import_settings()
         self._clean_preview_hdas()
         self._load_libraries()
-
-    def _on_startup_combo_changed(self, text: str):
-        # Index 0 is the labeled "None" sentinel (a blank item reads as broken).
-        unset = self._startup_combo.currentIndex() <= 0
-        self._startup_collection_path = ([] if unset else
-                                         [p.strip() for p in text.split('>') if p.strip()])
-        self._save_user_libs_config()
-
-    def _refresh_startup_combo(self):
-        """Repopulate the Startup Directory combo from configured top-level library names."""
-        if not hasattr(self, '_startup_combo'):
-            return
-        items = ['None'] + [e['name'] for e in self._user_libs if e.get('name')]
-        current = ' > '.join(self._startup_collection_path)
-        self._startup_combo.blockSignals(True)
-        self._startup_combo.clear()
-        self._startup_combo.addItems(items)
-        self._startup_combo.setCurrentText(current if current in items[1:] else 'None')
-        self._startup_combo.blockSignals(False)
 
     # ------------------------------------------------------------------
     # Filtering
@@ -12451,8 +12188,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             first_lib = next((e.library for e in self._nav_entries if e.library is not None), None)
             lib_root = getattr(first_lib, 'root', '') if first_lib else ''
             sel_folder = self._common_parent_folder(self._nav_entries, lib_root) or lib_root
-        project_active = bool(getattr(self, '_project_id', None))
-        browse = (not project_active and self._browse_mode
+        browse = (self._browse_mode
                   and sel_folder and self._provider_for_path(sel_folder) is not None)
 
         _browse_tip_base = "Browse mode: show only this folder's contents (folders + assets at this level)"
@@ -12476,9 +12212,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
 
         # Filters/search refine the current view unless All Libraries is enabled.
         has_query = bool(name_q or tag_queries or tag_active or self._filters.is_active or self._favorites_under_here)
-        if project_active:
-            base = self._project_filter_base(self._active_entries)
-        elif has_query:
+        if has_query:
             src = self._active_entries
             if self._favorites_under_here and sel_folder and self._provider_for_path(sel_folder) is not None:
                 base = self._descendant_assets(sel_folder)
@@ -12985,7 +12719,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                 severity=hou.severityType.Warning, title='SoulAssetLib On-Demand Cache')
             return
         self._on_cache_clear_requested(entries)
-        self._insp_cache_size_label.setText('Local files: —')   # stale after an evict
+        if hasattr(self, '_insp_cache_size_label'):
+            self._insp_cache_size_label.setText('Local files: —')   # stale after an evict
 
     def _verify_remote_copies(self, candidates):
         """Run _verify_remote_plan on a daemon thread behind a cancellable progress

@@ -27,11 +27,13 @@ from soul_asset_browser.libraries.base import AssetEntry, asset_delete_kind
 
 class FixesV2Tests(unittest.TestCase):
     def test_caching_section_is_left_aligned(self):
-        """Verify caching buttons and controls in preferences tab are directly added to cache_sec without empty label indentation."""
+        """Verify caching buttons in preferences tab are directly added to cache_sec without empty label indentation."""
         path = Path(__file__).resolve().parents[1] / 'python3.11libs/soul_asset_browser/main_panel.py'
         text = path.read_text(encoding='utf-8')
         self.assertIn('cache_sec.addLayout(cache_btns_layout)', text)
-        self.assertIn('cache_sec.addWidget(self._pref_auto_thumbnails)', text)
+        self.assertIn("QPushButton('Generate Cache')", text)
+        self.assertIn("QPushButton('Clear Cache')", text)
+        self.assertNotIn('_pref_auto_thumbnails', text)
         self.assertNotIn("cache_form.addRow(_lbl('', _LABEL_W_PAIR), cache_actions)", text)
 
     def test_mat_preview_never_creates_obj_hdas(self):
@@ -167,14 +169,11 @@ class FixesV2Tests(unittest.TestCase):
                 self.assertEqual(del_dirs, [])
 
 
-    def test_asset_grid_convert_fbx_signal_and_context_menu(self):
-        """Verify AssetGridWidget provides convert_fbx_requested signal and Convert to USD context menu for FBX assets."""
+    def test_asset_grid_convert_usd_removed_from_context_menu(self):
+        """Verify AssetGridWidget no longer shows Convert to USD in the right-click context menu."""
         path = Path(__file__).resolve().parents[1] / 'python3.11libs/soul_asset_browser/asset_grid.py'
         text = path.read_text(encoding='utf-8')
-        self.assertIn('convert_fbx_requested', text)
-        self.assertIn('_entry_has_fbx', text)
-        self.assertIn('Convert to USD', text)
-        self.assertIn('self.convert_fbx_requested.emit(fbx_entries)', text)
+        self.assertNotIn('Convert to USD', text)
 
     def test_main_panel_on_convert_fbx_requested(self):
         """Verify MainPanel connects convert_fbx_requested and handles FBX to USD conversion."""

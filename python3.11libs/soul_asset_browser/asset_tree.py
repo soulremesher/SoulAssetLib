@@ -1273,11 +1273,6 @@ class AssetNavTree(QTreeWidget):
         menu = QMenu(self)
 
         if item.data(0, _SKIPPED_ROLE):
-            act_scan = menu.addAction('Scan on This Machine')
-            act_scan.setCheckable(True)
-            exec_fn = getattr(menu, 'exec', None) or menu.exec_
-            if exec_fn(self.viewport().mapToGlobal(pos)) is act_scan:
-                self.folder_scan_toggled.emit(folder_role, True, '')
             return
 
         if folder and os.path.isdir(folder):
@@ -1379,25 +1374,11 @@ class AssetNavTree(QTreeWidget):
             act_disable = None
             act_remove = None
 
-        act_scan = None
-        scan_folder = (None if is_root or getattr(num_provider, 'synthetic_local', False)
-                       else (folder_role or self._scan_target(entries, root_ancestor)))
-        if scan_folder:
-            if not menu.isEmpty():
-                menu.addSeparator()
-            act_scan = menu.addAction('Scan on This Machine')
-            act_scan.setCheckable(True)
-            act_scan.setChecked(True)
-
         if menu.isEmpty():
             return
 
         exec_fn = getattr(menu, 'exec', None) or menu.exec_
         action = exec_fn(self.viewport().mapToGlobal(pos))
-
-        if act_scan and action is act_scan:
-            self.folder_scan_toggled.emit(scan_folder, False, '' if folder_role else self._node_name(item))
-            return
 
         if act_open and action is act_open:
             from .fs_utils import open_in_file_manager

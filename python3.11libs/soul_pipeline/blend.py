@@ -8,7 +8,7 @@ import subprocess
 import time
 import uuid
 
-VERSION = 2
+VERSION = 3
 
 
 def is_model(path):
@@ -52,7 +52,7 @@ def published_source(path):
 
 
 def publish(source, folder):
-    """Publish a visible sibling USD; keep textures and geometry in hidden generations."""
+    """Publish a self-contained sibling FBX next to the source .blend file."""
     source, folder = Path(source).resolve(), Path(folder).resolve()
     root = sibling_cache(source)
     ownership = root / 'published.json'
@@ -60,23 +60,22 @@ def publish(source, folder):
     descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     try:
         previous = json.loads(ownership.read_text()) if ownership.exists() else {}
-        target = source.with_suffix('.usd')
+        target = source.with_suffix('.fbx')
         if previous:
             target = source.parent / previous['name']
             if target.parent != source.parent:
-                raise ValueError('Invalid sibling USD publication path.')
+                raise ValueError('Invalid sibling FBX publication path.')
             if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() != previous['sha256']:
-                raise ValueError('The converted USD was edited externally; move it aside before rebuilding: ' + str(target))
+                raise ValueError('The converted FBX was edited externally; move it aside before rebuilding: ' + str(target))
         elif target.exists():
-            target = source.with_name(source.stem + '_soul.usd')
+            target = source.with_name(source.stem + '_soul.fbx')
             if target.exists():
-                raise ValueError('USD files already exist; no unrelated files were overwritten: ' + str(target))
-        relative = os.path.relpath(folder / 'model.usdc', source.parent).replace('\\', '/')
-        if any(c in relative for c in '@\r\n'):
-            raise ValueError('Cannot publish USD for a path containing @ or newline characters.')
-        text = '#usda 1.0\n(\n    defaultPrim = "Asset"\n    upAxis = "Y"\n    metersPerUnit = 1\n)\ndef Xform "Asset" (\n    prepend references = @' + relative + '@</Asset>\n)\n{\n}\n'
-        temporary = root / (uuid.uuid4().hex + '.usd.tmp')
-        temporary.write_text(text, encoding='utf-8')
+                raise ValueError('FBX files already exist; no unrelated files were overwritten: ' + str(target))
+        staged_fbx = folder / 'model.fbx'
+        if not staged_fbx.is_file():
+            raise ValueError('Converted FBX not found: ' + str(staged_fbx))
+        temporary = root / (uuid.uuid4().hex + '.fbx.tmp')
+        shutil.copy2(staged_fbx, temporary)
         os.replace(temporary, target)
         temporary = root / (uuid.uuid4().hex + '.json.tmp')
         temporary.write_text(json.dumps({'name': target.name, 'sha256': hashlib.sha256(target.read_bytes()).hexdigest()}))
@@ -116,19 +115,18 @@ def convert(source, executable, cache=None, force=False, cancel=lambda: False, p
     try:
         cache.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise PermissionError('Cannot save USD beside this Blender file. Use a writable library folder: ' + str(source.parent)) from exc
+        raise PermissionError('Cannot save FBX beside this Blender file. Use a writable library folder: ' + str(source.parent)) from exc
     if not force:
         hit = cached(source, executable, cache)
         if hit:
             return hit
     base_key = key(source, executable)
-    # Unique generations preserve USD paths already referenced by existing scenes.
     folder = cache / (base_key + '-' + uuid.uuid4().hex[:8])
     folder.mkdir()
     marker = folder / 'INCOMPLETE.txt'
     marker.write_text('Conversion incomplete. See blender.log.\n')
     request = folder / 'request.json'
-    request.write_text(json.dumps({'source': str(source), 'output': str(folder / 'model.usdc')}))
+    request.write_text(json.dumps({'source': str(source), 'output': str(folder / 'model.fbx')}))
     before = stamp(source)
     command = [str(executable), '--background', '--factory-startup', '--disable-autoexec',
                '--python-exit-code', '1', '--python', str(Path(__file__).with_name('blend_worker.py')),
@@ -157,7 +155,7 @@ def convert(source, executable, cache=None, force=False, cancel=lambda: False, p
                     process.wait()
     record_path = folder / 'conversion.json'
     record = json.loads(record_path.read_text(encoding='utf-8'))
-    if not (folder / 'model.usdc').is_file() or not record.get('mesh_count'):
+    if not (folder / 'model.fbx').is_file() or not record.get('mesh_count'):
         raise ValueError('Blender produced no geometry. See ' + str(folder / 'blender.log'))
     if before != stamp(source):
         raise ValueError('Source changed during conversion. Please retry.')
@@ -165,7 +163,7 @@ def convert(source, executable, cache=None, force=False, cancel=lambda: False, p
                          and p.name not in ('conversion.json', 'blender.log', 'request.json', 'INCOMPLETE.txt')]
     record_path.write_text(json.dumps(record, indent=2), encoding='utf-8')
     public = publish(source, folder)
-    record['public_usd'] = public
+    record['public_fbx'] = public
     record['public_stamp'] = stamp(public)
     record_path.write_text(json.dumps(record, indent=2), encoding='utf-8')
     marker.unlink()
@@ -185,14 +183,14 @@ def cached(source, executable, cache):
         if folder.parent != root or (folder / 'INCOMPLETE.txt').exists():
             return None
         record = json.loads((folder / 'conversion.json').read_text())
-        if not (folder / 'model.usdc').is_file():
+        if not (folder / 'model.fbx').is_file():
             return None
         if any(stamp(d[0]) != d for d in record['dependencies']):
             return None
         if any(stamp(d[0]) != d for d in record.get('exports', [])):
             return None
-        if stamp(record['public_usd']) != record['public_stamp']:
+        if stamp(record['public_fbx']) != record['public_stamp']:
             return None
-        return record['public_usd']
+        return record['public_fbx']
     except (OSError, ValueError, KeyError, TypeError):
         return None

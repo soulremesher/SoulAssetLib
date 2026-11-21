@@ -199,8 +199,10 @@ class LibraryWatchMixin:
             self._watch_install_timer.start(1)
             return
         count = self._watch_install_failed
-        self._live_index_button.setToolTip('Watch local source files/folders and rescan changed asset subtrees. Remote libraries use manual refresh.' +
-            (' {} paths could not be watched; refresh those manually.'.format(count) if count else ''))
+        _btn = getattr(self, '_live_index_button', None)
+        if _btn is not None:
+            _btn.setToolTip('Watch local source files/folders and rescan changed asset subtrees. Remote libraries use manual refresh.' +
+                (' {} paths could not be watched; refresh those manually.'.format(count) if count else ''))
 
     def _directory_changed(self, directory):
         if self._is_watch_suppressed(directory):

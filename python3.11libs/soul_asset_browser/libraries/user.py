@@ -1890,11 +1890,11 @@ class UserLibraryProvider(LibraryProvider):
                 if asset_type == 'model' and geo_ext_split(fname)[1] == '.blend':
                     entry_name = stem + ' (.blend)'
                     meta['source_format'] = 'blend'
-                elif asset_type == 'model' and geo_ext_split(fname)[1] == '.usd':
+                elif asset_type == 'model' and geo_ext_split(fname)[1] == '.fbx':
                     from soul_pipeline.blend import published_source
                     if published_source(full_path):
-                        entry_name = stem + ' (.usd)'
-                        meta['source_format'] = 'usd'
+                        entry_name = stem + ' (.fbx)'
+                        meta['source_format'] = 'fbx'
                 preview = self._find_preview(dirpath, stem, own_path=full_path, names=preview_cands)
                 entries.append(AssetEntry(
                     name=entry_name,
