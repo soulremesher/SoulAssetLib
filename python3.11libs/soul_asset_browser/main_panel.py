@@ -1018,7 +1018,6 @@ _USER_LIBS_TEMPLATE = os.path.join(_PACKAGE_ROOT, 'user_libraries.template.json'
 _LOAD_FAILED = 'load failed'
 _FAVORITES_FILE = os.path.join(_PACKAGE_ROOT, 'favorites.json')
 _HIP_TEX_LIB_NAME = 'Local Library'
-_THEMES_DIR     = os.path.join(_PACKAGE_ROOT, 'themes')
 _ROLE_BASE = Qt.ItemDataRole.UserRole.value if _PYSIDE6 else Qt.UserRole
 _COLLECTION_PATH_ROLE = (Qt.ItemDataRole(_ROLE_BASE) if _PYSIDE6 else _ROLE_BASE)
 
@@ -2445,7 +2444,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                 _mgr.appThemeChanged.connect(self._on_app_palette_changed)
         except Exception:
             pass
-        self._theme_qss_path = None
         self._load_theme_only(self._theme_name)
         self._build_ui()
         self._apply_theme(self._theme_name)
@@ -5178,7 +5176,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         existing = getattr(self, '_welcome', None)
         if existing is not None:
             try:
-                existing.setStyleSheet(self._build_theme_qss())
                 existing.raise_()
                 existing.activateWindow()
                 return
@@ -5190,7 +5187,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             self._apply_first_run, existing_base=base, first_run=self._first_run,
             existing_roots=[self._expand_path(e.get('path', ''))
                             for e in self._user_libs])
-        self._welcome.setStyleSheet(self._build_theme_qss())
         self._welcome.show()
         self._welcome.raise_()
         self._welcome.activateWindow()
@@ -8934,63 +8930,14 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         except Exception:
             return False
 
-    def _discover_themes(self) -> List[str]:
-        """List theme bundle names discovered in `_THEMES_DIR`. A theme bundle is
-        a subdirectory containing `theme.json`. 'default' is always first;
-        returns ['default'] as a built-in fallback if the folder is missing or
-        empty so the picker is never empty."""
-        names = []
-        if os.path.isdir(_THEMES_DIR):
-            for entry in os.listdir(_THEMES_DIR):
-                bundle_dir = os.path.join(_THEMES_DIR, entry)
-                if os.path.isdir(bundle_dir) and os.path.isfile(os.path.join(bundle_dir, 'theme.json')):
-                    names.append(entry)
-        if 'default' not in names:
-            names.append('default')
-        names.sort()
-        names.remove('default')
-        return ['default'] + names
-
-    def _load_theme_only(self, name: str):
-        """Mutate the theme singleton + module caches to match the named theme.
-        Stashes the bundle's theme.qss path on `self._theme_qss_path` for
-        `_apply_theme` to use. Does NOT touch existing widgets."""
-        theme.reset_to_defaults(derive_native=(name == 'default'))
-        bundle_dir = os.path.join(_THEMES_DIR, name)
-        json_path = os.path.join(bundle_dir, 'theme.json')
-        if os.path.isfile(json_path):
-            theme.load(json_path)
-        qss_path = os.path.join(bundle_dir, 'theme.qss')
-        self._theme_qss_path = qss_path if os.path.isfile(qss_path) else None
+    def _load_theme_only(self, name: str = 'default'):
+        """Derive live Houdini theme tokens + refresh module caches without
+        touching existing widgets."""
+        theme.reset_to_defaults(derive_native=True)
         from . import asset_grid, renderer_icons
         asset_grid._refresh_theme()
         renderer_icons._refresh_theme()
         _refresh_theme()
-
-    def _substitute_theme_tokens(self, qss: str) -> str:
-        """Replace `{{token_name}}` placeholders in QSS with current Theme values.
-        Unknown placeholders are left intact; Qt parses them as invalid CSS and
-        silently drops the affected rule (typo-tolerant)."""
-        from dataclasses import fields
-        for f in fields(theme):
-            qss = qss.replace('{{' + f.name + '}}', str(getattr(theme, f.name)))
-        return qss
-
-    def _build_theme_qss(self) -> str:
-        """Active theme's panel-root QSS with tokens + bundle_dir substituted,
-        or '' for a theme that ships none. Shared by _apply_theme and top-level
-        child dialogs (the setup wizard) that must inherit the skin — they're
-        separate windows the panel QSS can't cascade into."""
-        if not self._theme_qss_path:
-            return ''
-        try:
-            with open(self._theme_qss_path, 'r', encoding='utf-8') as f:
-                qss = self._substitute_theme_tokens(f.read())
-            bundle_dir = os.path.dirname(self._theme_qss_path).replace('\\', '/')
-            return qss.replace('{{bundle_dir}}', bundle_dir)
-        except Exception:
-            debug_log.exc('theme_qss_load', always=True, path=self._theme_qss_path)
-            return ''
 
     def _register_theme_restyle(self, name: str, callback):
         """Register a restyle step replayed on every theme switch. A widget that
@@ -9037,27 +8984,20 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._tag_completer.popup().setStyleSheet(
             _hou_styled(theme.tag_completer_popup_style(self.fontMetrics().height())))
 
-    def _apply_theme(self, name: str):
-        """Full live-reload: load tokens, apply panel-root QSS (if the bundle
-        ships one), re-style per-widget setStyleSheet sites, repaint painters.
-
-        Qt caches polished styles on widgets — setStyleSheet alone does not
-        always invalidate that cache (esp. for backgrounds). After applying
-        each stylesheet we toggle a property + unpolish/polish/repaint to
-        force re-evaluation."""
+    def _apply_theme(self, name: str = 'default'):
+        """Full live-reload: derive native Houdini tokens, apply panel-root QSS,
+        re-style per-widget setStyleSheet sites, and repaint painters."""
         self._load_theme_only(name)
 
         # Panel-root QSS with theme variables for encapsulation
-        base_css = (
+        full_qss = (
             f'QWidget#SoulAssetBrowserPanel, QWidget#SoulBrowserContent {{'
             f' background-color: {theme.window_bg};'
             f' color: {theme.text_primary};'
             f'}}'
         )
-        qss = self._build_theme_qss()
         from .theme import set_active_theme_qss
-        set_active_theme_qss(qss)  # standalone soul_tools dialogs (Relink/Collect) read this
-        full_qss = f"{base_css}\n{qss}" if qss else base_css
+        set_active_theme_qss('')  # standalone soul_tools dialogs (Relink/Collect) read this
         outer = self.parent()
         target = outer if outer is not None else self
         if target.styleSheet() != full_qss:
@@ -9068,24 +9008,18 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         for step_name, step in self._theme_restyle_steps:
             try:
                 step()
-            except Exception as e:
+            except Exception:
                 debug_log.exc('theme_restyle_step', always=True, step=step_name)
         for w in (self._grid, self._nav_tree, self):
             try:
                 (w.viewport() if hasattr(w, 'viewport') and callable(getattr(w, 'viewport')) else w).update()
-            except Exception as e:
+            except Exception:
                 debug_log.exc('theme_repaint', always=True)
         if getattr(self, '_sbsar_editor', None) is not None:
             try:
                 self._sbsar_editor.restyle_theme()
             except Exception:
                 pass
-
-    def _on_theme_changed(self, index: int):
-        name = self._pref_theme.itemData(index) or 'default'
-        self._theme_name = name
-        self._save_user_libs_config()
-        self._apply_theme(name)
 
     def _build_project_vars_tab(self) -> QWidget:
         tab = QWidget()

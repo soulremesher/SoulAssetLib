@@ -144,7 +144,6 @@ SoulAssetLib/
 ├── presets/                         # ShaderMix shader & edge-wear presets
 ├── python_panels/                   # SoulAssetBrowser.pypanel definition
 ├── scripts/                         # Houdini startup script (456.py)
-├── themes/                          # Base UI theme styling & token assets
 ├── tests/                           # Unit & Houdini integration test suites
 ├── python3.13libs/                  # Python 3.13 sys.path bootstrap (pythonrc.py)
 └── python3.11libs/
