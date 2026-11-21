@@ -15,6 +15,7 @@ user_libraries.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+.ts/
 .vscode/
 .idea/
 *.log
