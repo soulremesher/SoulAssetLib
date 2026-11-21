@@ -643,22 +643,6 @@ class PreviewPanel(QWidget):
         # Action — header-less; anchored only while the inspector fits without scrolling.
         self._action_spacer_index = layout.count()
         layout.addStretch(1)
-        self._action_spacer_stretch = 1
-        self._action_wrap = QWidget()
-        action_layout = QVBoxLayout(self._action_wrap)
-        action_layout.setContentsMargins(0, 0, 0, 0)
-        action_layout.setSpacing(theme.gap_sm)
-
-        self._load_btn = QPushButton('Load into Scene')
-        self._load_btn.setObjectName('load_btn')
-        self._load_btn.setEnabled(False)
-        self._load_btn.setMinimumWidth(0)
-        self._load_btn.setMaximumWidth(theme.preview_field_w)
-        self._load_btn.setStyleSheet(theme.primary_btn_style(self.fontMetrics().height()))
-        self._load_btn.clicked.connect(self._on_load_clicked)
-        action_layout.addWidget(self._load_btn, alignment=_ALIGN_CENTER)
-        layout.addWidget(self._action_wrap, alignment=_ALIGN_CENTER)
-        self._content_width_widgets.append(self._action_wrap)
         self._rescale_thumbnail()
 
     def _refresh_theme(self):
@@ -672,7 +656,6 @@ class PreviewPanel(QWidget):
         for w, css in (
             (self._thumbnail,  theme.thumbnail_style()),
             (self._meta_label, theme.muted_label_style()),
-            (self._load_btn,   theme.primary_btn_style(self.fontMetrics().height())),
         ):
             w.setStyleSheet(css)
             w.setProperty('_theme_dirty', not bool(w.property('_theme_dirty')))
@@ -772,7 +755,6 @@ class PreviewPanel(QWidget):
         self._meta_label.setText(self._build_type_line(entry))
         self._populate_info_grid(entry)
         self._refresh_tag_pills(entry)
-        self._load_btn.setEnabled(True)
         thumb_path = entry.preview_path
         if entry.asset_type == 'pbr':
             from .libraries.user import pbr_basecolor_path
@@ -781,7 +763,6 @@ class PreviewPanel(QWidget):
                             (getattr(entry, 'preview_is_remote', False) or getattr(entry, '_session_preview_deferred', False)),
                             getattr(entry, '_session_preview_image', None))
         if entry.asset_type == 'palette':
-            self._load_btn.setVisible(True)
             self._sbsar_wrap.setVisible(False)
             self._refresh_usd_section(entry)  # hides the USD section for palettes
             self.refresh_sync_state(entry)
@@ -800,7 +781,6 @@ class PreviewPanel(QWidget):
             self._queue_rescale_thumbnail()
             return
         if entry.asset_type == 'sbsar':
-            self._load_btn.setVisible(False)
             self._refresh_usd_section(entry)
             self.refresh_sync_state(entry)
             for w in (self._lod_combo, self._lop_import_combo,
@@ -817,7 +797,6 @@ class PreviewPanel(QWidget):
             self._refresh_settings_section_header()
             self._queue_rescale_thumbnail()
             return
-        self._load_btn.setVisible(True)
         self._sbsar_wrap.setVisible(False)
         self._refresh_lod_combo(entry)
         self._refresh_usd_section(entry)
@@ -1020,9 +999,6 @@ class PreviewPanel(QWidget):
             widget.setFixedWidth(side)
             widget.updateGeometry()
         self._refresh_name_wrap()
-        if hasattr(self, '_load_btn'):
-            self._load_btn.setFixedWidth(min(side, theme.preview_field_w))
-            self._load_btn.updateGeometry()
         if self._thumb_pixmap is None or self._thumb_pixmap.isNull():
             self._update_scrollbar_policy()
             return
@@ -1445,12 +1421,10 @@ class PreviewPanel(QWidget):
         self._presets_wrap.setVisible(False)
         self._maps_wrap.setVisible(False)
         self._sbsar_wrap.setVisible(False)
-        self._load_btn.setVisible(True)
         self._sync_status_label.setVisible(False)
         self._fill_kv_grid(self._usd_grid, self._usd_grid_host, [])
         self._populate_info_grid(None)
         self._refresh_tag_pills(None)
-        self._load_btn.setEnabled(False)
         for w in (self._lod_combo, self._lop_import_combo,
                   self._res_combo, self._uv_combo,
                   self._instance_method_combo, self._palette_interp_combo,

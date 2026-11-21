@@ -191,6 +191,59 @@ class FixesV2Tests(unittest.TestCase):
         self.assertIn('is_dedicated_folder = (', text)
         self.assertIn('primary_file = (e.metadata or {}).get(\'file\')', text)
 
+    def test_fbx_generated_thumb_beats_folder_thumbnail(self):
+        """Verify generated geo_previews thumbnail takes priority over fallback sibling thumbnail.png."""
+        from soul_asset_browser import hdri_preview, main_panel
+
+        tmp = tempfile.mkdtemp(prefix='soul_fbx_thumb_')
+        try:
+            lib_dir = os.path.join(tmp, 'Lib', 'Models')
+            os.makedirs(lib_dir, exist_ok=True)
+            fbx_path = os.path.join(lib_dir, 'car.fbx')
+            with open(fbx_path, 'wb') as f:
+                f.write(b'Kaydara FBX binary  ' * 20)
+            fallback_png = os.path.join(lib_dir, 'thumbnail.png')
+            with open(fallback_png, 'wb') as f:
+                f.write(b'\x89PNG\r\n\x1a\n' + b'\x00' * 200)
+
+            cache_root = os.path.join(tmp, 'cache')
+            lib = types.SimpleNamespace(name='TestLib', root=os.path.join(tmp, 'Lib'))
+            entry = AssetEntry(
+                name='car',
+                asset_type='model',
+                folder_path=lib_dir,
+                preview_path=fallback_png,
+                metadata={'file': fbx_path},
+                library=lib,
+            )
+            target_jpg = hdri_preview.mirrored_thumb_path(entry, cache_root)
+            os.makedirs(os.path.dirname(target_jpg), exist_ok=True)
+            with open(target_jpg, 'wb') as f:
+                f.write(b'\xff\xd8\xff\xe0' + b'\x00' * 200 + b'\xff\xd9')
+
+            main_panel._resolve_entry_preview(entry, cache_root, 'karma')
+            self.assertEqual(os.path.normpath(entry.preview_path), os.path.normpath(target_jpg))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_session_display_drains_queue_and_clears_restored_flag(self):
+        """Verify _on_session_display_ready drains remaining queued items and _on_scan_finished clears _session_restored."""
+        path = Path(__file__).resolve().parents[1] / 'python3.11libs/soul_asset_browser/main_panel.py'
+        text = path.read_text(encoding='utf-8')
+        self.assertIn('if self._session_display_queue and not self._workers_stopped:', text)
+        self.assertIn('had_listing = self._lib_scan_done or self._session_restored\n        self._session_restored = False', text)
+
+    def test_load_into_scene_button_removed_and_prefs_footer_cleaned(self):
+        """Verify Load into Scene button is removed and Preferences footer keeps only accentuated Reset to Defaults."""
+        pp_text = (Path(__file__).resolve().parents[1] / 'python3.11libs/soul_asset_browser/preview_panel.py').read_text(encoding='utf-8')
+        self.assertNotIn('Load into Scene', pp_text)
+        self.assertNotIn('self._load_btn', pp_text)
+
+        mp_text = (Path(__file__).resolve().parents[1] / 'python3.11libs/soul_asset_browser/main_panel.py').read_text(encoding='utf-8')
+        self.assertNotIn('Ctrl+MMB on any control to reset individually', mp_text)
+        self.assertIn("self._pref_reset_btn = reset_btn", mp_text)
+        self.assertIn("title='SoulAssetLib — Reset Preferences'", mp_text)
+
 
 if __name__ == '__main__':
     unittest.main()

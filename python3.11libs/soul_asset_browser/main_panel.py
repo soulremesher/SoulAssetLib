@@ -1364,7 +1364,6 @@ def _resolve_entry_preview(e, cache_root, renderer_name):
         return
     e.preview_resolved = True
     from .hdri_preview import generated_if_valid
-    from .libraries.user import is_component_builder_thumb
     at = getattr(e, 'asset_type', None)
     lib = e.library
     _jpg = None
@@ -1388,10 +1387,9 @@ def _resolve_entry_preview(e, cache_root, renderer_name):
         e.preview_path = preview_parent.preview_path
         e.preview_is_remote = preview_parent.preview_is_remote
     pp = getattr(e, 'preview_path', None)
-    # before the on-disk check: a thumbnail the user made (generated or custom)
-    # beats the bake's own thumbnail sidecar the scan adopted as the preview —
-    # that file still shows for an asset with none
-    if at in ('model', 'node_tree') and is_component_builder_thumb(pp):
+    # before the on-disk check: a generated thumbnail in cache beats any
+    # fallback/sidecar image the scan picked up (e.g. shared folder thumbnail.png)
+    if at in ('model', 'plant', 'node_tree', 'hda'):
         jpg = _get_jpg()
         if jpg and generated_if_valid(jpg):
             e.preview_path = jpg
@@ -9111,14 +9109,16 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         layout.addWidget(_sep())
         layout.addSpacing(theme.gap_md)
         reset_btn = QPushButton('Reset to Defaults')
+        reset_btn.setStyleSheet(theme.primary_btn_style(self.fontMetrics().height()))
         reset_btn.setToolTip(
             'Restore all preferences to factory defaults.\n'
-            'Library paths are not affected.\n'
-            'Tip: Ctrl+MMB on any individual setting to reset just that one.')
+            'Library paths are not affected.')
         reset_btn.clicked.connect(self._reset_prefs_to_defaults)
-        _hint = SingleLineHint('Ctrl+MMB on any control to reset individually')
-        _hint.setStyleSheet(theme.muted_label_style())
-        layout.addWidget(PreferenceActions([_hint, reset_btn], gap=theme.gap_xl, center_items=True))
+        self._pref_reset_btn = reset_btn
+        self._register_theme_restyle('prefs_reset_btn',
+            lambda: self._restyle_widget(
+                self._pref_reset_btn, theme.primary_btn_style(self.fontMetrics().height())))
+        layout.addWidget(PreferenceActions([reset_btn], gap=theme.gap_xl, center_items=True))
         layout.addStretch()
 
         compact_combos = {w for w in (getattr(self, '_pref_split_pieces', None),) if w is not None}
@@ -10368,6 +10368,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         worker.deleteLater()
         if not self._session_display_jobs:
             self._session_display_providers.clear()
+        if self._session_display_queue and not self._workers_stopped:
+            self._session_display_timer.start(0)
         self._session_display_timer.start(0)
 
     def _cancel_session_display(self):
@@ -11384,6 +11386,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         changed = (len(all_entries) != len(self._all_entries)
                    or any(a is not b for a, b in zip(all_entries, self._all_entries)))
         had_listing = self._lib_scan_done or self._session_restored
+        self._session_restored = False
         self._lib_scan_done = True
         paint_ms = 0.0
         if changed or not had_listing:
@@ -11771,11 +11774,12 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         import hou
         try:
             confirmed = hou.ui.displayMessage(
-                'Reset all preferences to defaults?',
+                'Reset all preferences to defaults?\n\nLibrary paths will not be affected.',
                 buttons=('Reset', 'Cancel'),
                 severity=hou.severityType.Warning,
                 default_choice=1,
                 close_choice=1,
+                title='SoulAssetLib — Reset Preferences',
             ) == 0
         except Exception:
             confirmed = False                       # can't confirm → never wipe silently
