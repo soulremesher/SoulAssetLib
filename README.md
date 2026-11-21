@@ -1,595 +1,193 @@
-# SoulAssetLib 1.0.0
-
-## Installation
-
-Extract to a new folder. Keep your existing `user_libraries.json` and machine
-settings, then run `install_soulassetlib.py` from Houdini's Python Shell and restart
-Houdini. The installer replaces the SoulAssetLib package registration with a
-literal installation path; it backs up the previous registration.
-
-The package no longer creates installation, cache, vendor, or shared asset-root
-environment variables. Add library paths first, then set each library's optional
-Houdini Variable in its existing settings. Only those explicitly configured
-library variables are exported. Cache settings remain ordinary preferences.
-Old built-in base-root paths remain resolvable from machine settings without
-exporting the obsolete variables. Existing HIP files that directly use an old
-addon-created variable need a user-configured equivalent binding before use;
-the addon does not silently rewrite scene parameters.
-
-## Updating a library card
-
-Drag the edited nodes from Houdini's network editor onto the existing card and
-confirm **Update**. Shader networks, generic node presets, and saved HDA-node
-snapshots update at the card's existing JSON filename, regardless of the dragged
-nodes' names. The card retains its asset identity, increments its revision, and
-backs up the exact previous file. Empty-space drops keep the existing new-save
-workflow. Read-only destinations, incompatible network categories and cancelled
-updates do not write an asset.
-
-For a native `.hda`/`.otl` card, drag one instance of the same fully qualified
-operator type/version onto it. The addon stages the update and checks the result
-before replacing the existing file, preserving other definitions in that file.
-Unlocked nodes supply their edited contents; locked nodes supply their current
-definition. The node is not relocked/unlocked by the update. Houdini's normal HDA
-save options govern the definition contents and initial parameters. A separate
-source definition file is not overwritten. The prior target is backed up.
-Houdini may refresh locked scene instances when an HDA definition changes;
-ordinary saved network snapshots do not replace existing scene nodes.
-
-## HDA discovery in registered libraries
-
-Houdini receives library HDA definitions automatically at startup and after
-library scans/refreshes. A machine-local index of library-relative HDA paths
-supports recursive layouts and roots that differ between computers. Startup
-discovery has a bounded disk-walk budget; the normal library scan registers any
-additional files and fills the index for subsequent launches. Files encountered
-within that budget are also discovered without opening the browser.
-
-Disabled libraries, ignored/skipped folders and cloud-only placeholders are not
-automatically installed. Registration uses Houdini's asset-install API without
-creating global search-path variables or changing OPlibraries preferences.
-Explicitly loading an HDA card selects that file's matching definition, so an
-older same-named definition in a different library cannot silently win.
-
-## Saving and importing
-
-Use the existing Save Asset action or drag nodes into a writable library. Node
-presets, wrangle setups, material networks and network recipes use Houdini's
-native snapshot payload. This preserves string values, unexpanded variables,
-expressions, animation, hidden parameters, spare templates, multiparms and ramp
-keys, colors and interpolation. HDA fallbacks accompany node snapshots. Legacy
-JSON node assets still load; older explicitly packaged material dependencies
-retain their original import support.
-
-Ramp-bearing nodes now save their complete native setup rather than reducing
-the ramp to evenly spaced, quantized ASE color swatches. Existing ASE palettes
-remain supported. Plain constant-color palette saving remains available through
-its existing workflow.
-
-Files such as bgeo/bgeo.sc and USD remain external source files; saving a node
-that references them captures its original parameter text and does not bake,
-collect or rewrite those files. Import path preferences apply to newly created
-file references, not to parameters restored from a saved node snapshot.
-
-Existing `.hda`, `.hdalc`, `.hdanc`, `.otl`, `.otllc`, and `.otlnc` libraries now
-appear as node-asset cards. Loading a compatible operator library registers it
-and creates its original operator type. Loading a Houdini Data recipe library
-installs its recipes for Houdini's existing Recipes menus. To save an official
-Houdini recipe directly, choose the asset library as its Custom File Path in
-Houdini's native recipe save dialog. Saved SoulAssetLib node presets recreate
-the saved nodes; native Houdini Recipes apply parameter presets to existing nodes.
-
-## Poly Haven
-
-Select Poly Haven in the sidebar and choose an existing writable library.
-HDRIs download directly as `LIB/asset.exr` or `LIB/asset.hdr`; texture maps and
-primary model files also land directly in that library. There are no addon-added
-type, asset-name, or resolution folders. Model-relative dependency paths remain
-intact where required by the source format. Metadata and previews are kept in
-`.soulassetlib/polyhaven`, with temporary downloads in `.soulassetlib-downloads`.
-Several downloaded assets can share one library without hiding unrelated files.
-Existing files are never silently overwritten. Older nested downloads still scan.
-See [docs/POLYHAVEN.md](docs/POLYHAVEN.md).
-
-## SBSAR Material Editor & Live OpenPBR Preview
-
-Opening an `.sbsar` asset's editor launches the dedicated floating
-`SbsarEditorDialog` window maximized, exposing Substance parameters alongside a
-live **1K (`1024px`)** interactive preview (switchable between `256`, `512`,
-and `1024` pixels) and manual PBR texture baking with optional version/variant
-naming. Available exportable SBSAR maps are auto-detected and preselected in the
-Bake controls while unavailable channels are disabled.
-
-- **OpenPBR 1.0 Hardware GLSL Viewport**: GLSL 3.30 Core shader (with automatic
-  GLSL 1.20 and NumPy CPU fallbacks) featuring Energy-Preserving Oren-Nayar
-  (EON) diffuse, Conductor F82-Tint Fresnel, Height-Correlated Smith-GGX,
-  multi-scattering energy compensation, Kaplanyan-Hill geometric specular AA,
-  exact IEC 61966-2-1 sRGB EOTF, **AgX Lookdev tone mapping**, 3-point direct
-  lighting (Key/Fill/3D Rim), 5-tap hemisphere diffuse irradiance, Frostbite
-  dominant-direction multi-tap specular IBL, Steep Parallax Occlusion Mapping +
-  height self-shadowing on `Plane`, real vertex height displacement on 3D
-  surfaces, trilinear mipmaps with `8x` anisotropic filtering, and a `4x` MSAA
-  requested surface format.
-- **Predefined Studio HDRIs & Preview Surfaces**: Switch live between 6
-  built-in HDRI environments (`Studio Softbox`, `Studio Tomoco`, `Warm Sunset`,
-  `Overcast Sky`, `Showroom`, `Dark Rim`) with Exposure (`EV`) and Displacement
-  controls, and 6 high-tessellation surfaces (`Plane`, `Rounded Cube`, `Cube`,
-  `Sphere`, `Rounded Cylinder`, `Cylinder`), plus individual 2D channel tabs.
-- **Viewport Controls**:
-  - `Plane`: Left-drag for infinite uncapped HDRI rotation, Middle-drag (MMB)
-    to pan seamlessly across repeating tile boundaries at any zoom, scroll wheel
-    to zoom, and double-click to reset.
-  - 3D Surfaces: Left-drag to orbit, Right-drag or `Shift+Left-drag` for
-    infinite uncapped HDRI rotation, Middle-drag (MMB) to pan the camera target,
-    scroll wheel to dolly, and double-click to reset.
-
-## Performance
-
-- Normal panel opening no longer reloads the modules it just imported. Explicit
-  development reload keeps its previous behavior.
-- Machine configuration is parsed once per file signature, with invalidation
-  after saving and detection of external changes. Callers receive independent data.
-- Poly Haven detection no longer imports the HTTP/TLS stack during library scans.
-- Numbered-file override normalization is reused across directory lookups.
-- Native snapshots avoid Python-level parameter traversal and use compact JSON.
-- Retry validation reuses its checksum results instead of hashing staged files twice.
-- High-tessellation procedural 3D preview meshes (`sbsar_meshes.py`) use
-  vectorized NumPy generation with `@lru_cache` and lazy per-shape OpenGL
-  VBO/EBO upload, paired with coalesced SBSAR preview cooking.
-- Shared theme QSS stylesheets, grid/tree filtering, and thumbnail/SQLite cache
-  paths avoid redundant disk I/O and style regeneration during UI updates.
-
-## Validation
-
-See [docs/TESTING.md](docs/TESTING.md). Core addon modules and live OpenGL
-SBSAR shader/mesh paths are verified via Houdini's `hython.exe -B` test runner
-with isolated preferences; `tests/verify_in_houdini.py` and
-`tests/verify_updates_in_houdini.py` remain available for interactive scene
-roundtrip checks inside a running Houdini session.
-
-No new addon buttons, shortcuts, or menu entries were added.
-
-## Earlier SoulAssetLib release notes
-
-The notes below document earlier releases; the behavior described above takes
-precedence for material saving, library paths, and the Poly Haven interface.
-
-## Added in this build
-
-### Missing thumbnails and image codecs (0.6.3)
-
-Preferences **Generate / Cache All Thumbnails** now creates missing HDRI and
-texture previews before scaling them for the grid. Previously that button only
-scaled existing previews and left cards without an image untouched. Existing
-previews are preserved. Missing model/material previews are handed to the existing
-generation pipeline and configured renderer; the image-cache summary lists those
-separately as needing rendering, not as successfully cached.
-
-The image pass reports actual cached/failed/skipped counts with failure details
-in the status tooltip and Diagnostics. Missing or online-only source images are
-skipped without mass downloads. Blender models without an existing preview need
-conversion to USD before a geometry preview can be rendered. Required renderer
-plugins/licenses still apply to model/material generation.
-
-An optional in-process OpenImageIO path generates image previews without launching
-`hoiiotool`; the executable remains a fallback when the Python library is unavailable.
-For Qt installations without JPEG codecs, decoded PNG tiles provide a compatible
-cache instead. Existing JPEG sources can be decoded through OpenImageIO. Clear Cache
-handles both JPEG and PNG tiles. Full-resolution source assets are unchanged.
-
-Validation: **89 automated tests**, Qt bulk-cache checks for generation, failure
-reporting, renderer queueing and cancellation, and a real 4K studio EXR from the
-local HDRIS library generated/cached/display-decoded through the production settings
-button handlers. Full live Houdini model/material rendering still needs validation.
-
-### Performance update (0.6.2)
-
-- Reuse Blender classification and parsed JSON metadata within each scan. The
-  memo is discarded on completion/cancellation; later scans always read fresh data.
-- Vendor detection uses the walker's existing directory listing instead of
-  probing every unrelated texture filename. Missing-layout checks avoid repeated
-  filesystem calls while preserving the existing vendor readers.
-- Preview discovery uses known directory contents to avoid probing absent files.
-- Unchanged identity records no longer rewrite SQLite rows on every rescan.
-- Live-watch plans deduplicate paths before installation, without synchronous
-  filesystem existence checks. Watches/snapshots install in event-loop batches
-  instead of delaying the first browser presentation. Local edit/refresh fallback
-  scans use the worker, including flat libraries that need a full rescan.
-- Ordinary imports skip loading the Blender conversion UI. Imports with no
-  converted Blender sources skip traversing the library to refresh converted cards.
-- HDRI node creation runs under the existing temporary Manual update wrapper,
-  restoring the user's prior update mode even when import fails. This avoids
-  intermediate recooks during dome setup; final rendering settings are unchanged.
-
-Measured against 0.6.1 on the same local Poly Haven library, three full scans per
-build: median **8.68 s -> 5.72 s** (34% less time). Both builds returned identical
-manifests for **4,139 entries**, including metadata and preview paths, excluding
-random UUIDs. These are filesystem scan timings with normal OS caching, not a
-measurement of complete Houdini startup or renderer/image decoding performance.
-Large HDRIs still require Houdini to load their full-resolution image data.
-
-Validation: **85 automated tests**, the real Qt local-edit watcher smoke check,
-and a 6,000-entry watch-plan check confirming no filesystem probes during planning
-and batched installation of all paths. Live Houdini import/cook timings remain to
-be checked in a licensed session. No asset formats or quality settings were removed.
-
-### HDRI import hotfix (0.6.1)
-
-EXR files in explicitly named HDRI directories (such as `HDRIS`, `HDRI` and
-`Environment Maps`) now classify as environment assets even without `hdri` in
-their filenames. HDRMaps filenames are recognized as well. Cached texture cards
-with those paths are routed through the HDRI handler on import. Dropping onto a
-Solaris network creates/wires a dome without requiring a selected node; selecting
-a supported light still updates that light. Shader-network drops retain texture-node
-behavior. Ordinary EXR render passes outside designated folders remain textures.
-The detection version was increased to rebuild old scan/session classifications.
-Validation: 79 automated tests, including six HDRI classification/routing regressions
-with mocked Houdini node creation. Live Houdini gestures still need user validation.
-
-### Named material parameter presets (0.6.0)
-
-Select one shader node (or the exposed controls on your uber shader) in Houdini,
-select a library folder in the browser, then click **Material presets...**.
-Capture the current values, check the fields to include, enter a look name and
-choose **Save checked as new preset**. A preset can contain a complete look or a
-small override such as color and roughness. Reopen that folder's preset dialog,
-choose a saved look and **Apply checked values** to the existing selected node.
-Nodes and wiring are preserved; applying is one Houdini Undo step.
-
-For Solaris, populate an **Edit Material Properties** node's editing interface
-first, then capture/apply its parameter values the same way. Missing spare
-parameters are reported, not created automatically. **Match parameter names across
-different node types** permits compatible same-name fields, after reviewing the
-checklist. This does not translate renderer parameters or USD input names.
-Material/primitive selector fields with common names are unchecked by default;
-review other target-specific fields before saving or applying.
-
-Presets are data-only JSON under the selected folder's `.soulassetlib-presets/`.
-They support numeric/color components, strings, toggles, menus and ramps. Numeric
-expressions are captured at the current frame. Animated/driven or locked target
-parameters are skipped with reasons. Multiparm layouts must already match;
-buttons, layout controls and callbacks are not replayed. Texture paths remain
-references. Select the actual shader if its controls are not exposed on a builder.
-Read-only libraries permit applying existing presets, but reject new saves.
-
-### Asset identity, portability and revision history (0.6.0)
-
-The first rescan assigns persistent UUIDs and migrates legacy tag/collection keys.
-`asset_ids.sqlite3` beside the addon records source locations and legacy aliases.
-Same-filesystem moves/renames can recover IDs from file identity when the old
-source is gone. Ambiguous matches, arbitrary cross-drive moves and externally
-regrouped material sets cannot always be recovered. Copies remain distinct.
-Native material snapshots also embed their UUID. Back up the ID registry together
-with `asset_tags.sqlite3`, `project_collections.json` and your library configuration.
-
-**Save selected material network... > Save portable** collects standard file
-parameter dependencies into sibling `.soulassetlib-materials/` generations and
-remaps the imported network to those files. Nested USD, supported OBJ/MTL/glTF
-dependencies and tokenized sequences use the existing collector. Keep that hidden
-folder with the JSON asset when moving it. Source node paths are unchanged.
-Copying currently runs during the save and can take time for large packages.
-Opaque plugin dependencies are not inferred; required renderer plugins and custom
-node definitions still need to be installed. Updates preserve the asset's existing
-portable/reference policy. Old dependency generations remain for revisions.
-
-Select a saved network card and choose **Revision history...** to inspect backups
-and restore one as a new revision, preserving the current network as another backup.
-Scene copies stay unchanged. This is a metadata list; per-revision preview comparison
-is not included. Existing stem-based backup folders remain readable.
-
-Material updates/restores request a refreshed preview when automatic thumbnails
-are enabled. Native previews require a single material builder compatible with the
-preview renderer/context; unsupported selections keep the old image. A valid
-renderer setup and license are required. Preview imports never fall back into the
-real scene's material/stage network.
-
-### Local live indexing (0.6.0)
-
-**Live index** watches local indexed source files, asset folders and their ancestors,
-debounces edits and scans affected top-level asset subtrees on a worker when safe.
-Unchanged entries are retained. Root-level grouping, deleted subtrees and complex
-layouts fall back to the existing full-library scan. This reduces reclassification;
-cache validation can still inspect the wider tree. Remote libraries and paths that
-the OS cannot watch retain manual refresh. Empty/unindexed directory trees may
-need an initial manual refresh.
-
-Validation: 73 automated tests plus real Qt preset save/apply and filesystem-watcher
-smoke checks. Houdini scene operations use mocked HOM in tests. Native serialization,
-renderer previews and interactive shader/LOP behavior still need testing in licensed
-Houdini. Blender export also still needs a live application test on this machine.
-
-Upgrade: close Houdini, back up the installed addon, then merge this release's files
-into that same addon folder while preserving your configuration, databases, favorites
-and caches. Restart Houdini and rescan. New installations can use
-`install_soulassetlib.py` as described below.
-
-### Custom tagging and indexed filters (0.5.0)
-
-Select asset cards and choose **Tags... > Add tags to selected**. Enter comma-separated
-tags; Unicode spelling, whitespace and case are normalized to avoid duplicates.
-Bulk remove, rename/merge and global deletion apply to custom tags only. Imported
-metadata remains intact. **Inspect selected tags / suggestions** shows shared tags,
-custom assignments and conservative suggestions extracted from selected asset names.
-Suggestions are never silently applied.
-
-The new tag field filters exact tags: `wood, furniture, -damaged`. Choose ALL to require
-every included tag or ANY to accept any included tag. Exclusions always apply. The
-tag dropdown lists available tags with indexed asset counts. Tags combine with the
-existing name search, `tag:` search, asset-type filters and project collections. Search
-scope follows the browser's existing library/all-libraries controls. Clear all filters
-also clears the tag field.
-
-Local Poly Haven tags/categories are imported during library scans. Type, format and
-available renderer metadata supply deterministic facets such as `type:model` and
-`format:blend`. Custom assignments are stored in transactional `asset_tags.sqlite3`
-beside the addon, indexed by the persistent asset identity used by project collections.
-Tag lookups use an in-memory inverted index; typing does not rescan files or query
-the database per asset. Reindexing happens on library presentation and tag edits.
-Use **Refresh tags from other panels** after editing in another browser panel.
-
-**Views... > Save search + tags as dynamic view** stores the current search text,
-tag clauses and ALL/ANY mode. Recalling a view evaluates current indexed assets;
-it respects the current folder/library/collection scope and other type filters.
-Those other filters are not stored in the view. Tag renames also update saved rules.
-**Create project collection from matching indexed assets** snapshots tag/search/type
-matches across all active libraries into a normal collection. This snapshot is static;
-saved searches are dynamic.
-
-Back up `asset_tags.sqlite3` along with `project_collections.json` and your library
-configuration and `asset_ids.sqlite3` when upgrading. The 0.6.0 identity registry
-adds conservative rename/move recovery after the initial migration/rescan.
-Offline assignments are retained.
-
-### Updating saved shader networks (0.5.0)
-
-Drag edited Houdini material builders/shader nodes directly onto an existing saved
-network card. Confirm **Update** to replace that network at its existing path.
-Alternatively select the card and edited Houdini nodes, then click **Update selected
-material asset...**. Dropping on empty grid space still creates a new asset.
-
-Updates preserve the asset name, custom tags, favorites and collection memberships.
-An exact previous-file backup is written under `.soulassetlib-revisions/<asset>/` with
-a unique timestamped filename. Native snapshots carry a revision counter. Failed
-serialization leaves the asset unchanged; concurrent external modifications abort
-the update instead of overwriting them. Read-only libraries reject updates.
-Existing scene copies are not automatically modified. Version 0.6.0 requests preview
-refresh after updates when automatic thumbnails are enabled. Legacy JSON networks can be updated into the
-native material snapshot format. Non-material network updates are not included yet.
-
-Validation: 56 unit tests, Qt tag-filter/saved-view smoke checks and a real Qt card-drop
-handler check with mocked Houdini nodes. Actual native Houdini serialization and
-interactive drag gestures still require validation in licensed Houdini.
-
-- Blender model discovery and on-demand USD conversion before browser import.
-- Poly Haven model classification excludes its material and HDRI `.blend` wrappers.
-- Batch conversion with background scanning, progress, cancellation and per-file errors.
-- Dependency-aware conversion cache and immutable generations for existing scenes.
-
-## Blender models in the library (0.4.2)
-
-Blender models appear directly in the browser as `Name (.blend)` cards alongside
-their material cards. Import or drag a model as usual. The first import asks for
-your Blender executable; click Convert to finish setup. Subsequent
-uncached imports convert automatically and continue into Houdini. Cached imports
-load directly. There is no separate converter menu required.
-
-Conversion now writes `AssetName.usd` directly beside `AssetName.blend`. The USD
-references geometry and textures in a hidden `.soulassetlib/AssetName/` folder
-beside both files; keep that folder when moving the asset. The library refreshes
-after import and shows separate `.blend`, `.usd` and material cards in that location.
-An existing unrelated USD is preserved by choosing `AssetName_soul.usd` instead.
-Rebuilding updates the generated sibling USD to its latest generation; scenes
-referencing that sibling file pick up the new version when reloaded. Older geometry
-generations remain on disk. Manually edited generated USDs are protected from
-overwrite. Source folders must be writable; no invisible fallback location is used.
-
-This update invalidates the pre-Blender library index and session snapshots so
-old material-only listings are rescanned after restarting Houdini. Existing assets
-and original library files stay unchanged. Use the All or Models filter to see
-model cards; the Materials filter intentionally only shows materials.
-
-Refresh your asset libraries after upgrading. `.blend` models now appear in the
-normal grid. Importing or dragging them into Houdini opens the converter when
-needed, then uses the resulting USD. Already-valid cached files load directly.
-The converted cache includes standard USD Preview Surface materials and exported
-textures. Original Blender files are never saved or modified. Source/texture changes,
-changed Blender executables, converter updates and damaged outputs invalidate caches.
-
-Blender must support USD export. Procedural shaders are not baked, and Geometry
-Nodes/modifiers rely on Blender's evaluated export; arbitrary Blender graphs do not
-become editable Houdini graphs. This version exports the current scene frame, not
-animation. Multi-asset Blender scenes currently export together. Native Houdini
-gallery publication of `.blend` source cards is excluded; use browser import.
-Keep cache folders referenced by your scenes: they are not disposable thumbnails.
-
-Validation: 521 models detected in the real local Poly Haven library; chair and
-HDRI scan classifications checked; conversion queue/cache tests and offscreen UI
-checks passed. Live Blender export could not be tested here because Windows denied
-Blender startup (0xC0000022); live Houdini import also remains unverified. Treat this
-as a development build and test one asset before batch-converting your library.
-
-- Version 0.3.0 removes the 1,000-asset cap across browsing, saves, imports and
-  gallery access, plus the bundled tools' edition gate and purchase prompts.
-- Legacy force-cap environment settings are ignored. Refreshing libraries clears
-  stale edition-lock flags. No numeric replacement ceiling is imposed.
-- Saves no longer recount the entire library for quota checks. Writable-folder
-  checks and concurrent-save reservations remain active, including overwrites.
-- Technical protections such as file-parser bounds, offline-file handling,
-  cancellation and dependency validation remain in place.
-
-- Native editable material-network saves: drag material nodes into a writable
-  library folder/grid.
-- One selection becomes one asset, preserving internal shared connections.
-- Native Houdini node payload stored with a checksum in a single JSON asset;
-  no conversion to an HDA. Failed imports remove their partially created nodes.
-
-- Project collections spanning multiple indexed libraries without moving or copying assets.
-- Create empty collections or create one from the selected assets.
-- Add selected assets, remove membership, rename and delete collections.
-- Search and existing filters continue to refine a selected collection.
-- Indexed/saved member count; offline or unavailable members stay recorded.
-- Atomic metadata saves, duplicate-name validation and concurrent-writer protection.
-- Separate SoulAssetLib modules, package, menu, panel, gallery prefix and machine settings.
-
-The original thumbnail grid, inspector, renderer controls and theme system remain.
-Project collections appear as a compact toolbar above the original browser controls.
-
-## Install
-
-1. Extract/place this entire folder in a stable, writable location.
-2. In Houdini, open **Windows > Python Shell** and run the following, replacing the path:
-
-```python
-import runpy
-runpy.run_path('C:/path/to/SoulAssetLib/install_soulassetlib.py', run_name='__main__')
+# SoulAssetLib
+
+**Studio-grade asset browser, hardware OpenPBR `.sbsar` material lookdev editor, and Solaris/USD pipeline toolkit for SideFX Houdini.**
+
+> **Version:** `1.0.0` · **Runtime:** Houdini Python 3.11 / 3.13 · **UI:** PySide6 / PySide2 + OpenGL 3.30 Core (with GLSL 1.20 & NumPy CPU fallbacks)
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [SBSAR Material Editor & Live OpenPBR Viewport](#sbsar-material-editor--live-openpbr-viewport)
+- [Installation & Setup](#installation--setup)
+- [Supported Libraries & Formats](#supported-libraries--formats)
+- [Houdini Menu & Pipeline Utilities](#houdini-menu--pipeline-utilities)
+- [Project Structure](#project-structure)
+- [Performance Architecture](#performance-architecture)
+- [Testing & Verification](#testing--verification)
+- [Additional Documentation](#additional-documentation)
+- [License & Third-Party Notices](#license--third-party-notices)
+
+---
+
+## Overview
+
+**SoulAssetLib** integrates directly into SideFX Houdini as a Python Panel (`SoulAssetBrowser`) and menu suite (`SoulAssetLib`, `File → Save Incremental [Soul]`). It unifies local user libraries, third-party vendor catalogs, live `.sbsar` parameter editing and PBR baking, native Houdini node/material network snapshots, HDA discovery, Blender-to-USD conversion, and dependency relinking/collection into one workflow without polluting your environment with mandatory global root variables.
+
+---
+
+## Key Features
+
+### Unified Multi-Library Asset Browser
+- **Direct Vendor & Local Catalogs**: Browse local project/user folders alongside Quixel Megascans, Fab, Greyscalegorilla, KitBash3D / Cargo, OBJ+MTL sets, and Poly Haven assets in one grid.
+- **Poly Haven Direct Downloads**: Download HDRIs (`.exr`/`.hdr`), texture maps, and models directly into any selected writable library root without extra addon-forced asset/resolution nesting (see [docs/POLYHAVEN.md](docs/POLYHAVEN.md)).
+- **Persistent Asset Identity, Tagging & Project Collections**: SQLite-backed tag indexing (`asset_tags.sqlite3`), project-scoped collections, search/type/tag filters, and stable asset identity tracking across revisions.
+- **Live Filesystem Watching**: Debounced directory watchers keep asset trees and flat views synchronized in place without blocking the UI thread.
+- **Custom Themes**: Built-in `default`, `minimal`, `neutral`, and `xsi` themes configured via JSON + QSS (see [themes/README.md](themes/README.md)).
+
+### Native Snapshots, Presets & Card Updates
+- **Exact Native Houdini Snapshots**: Save and restore shader networks, wrangle setups, node presets, ramps (preserving full keys, colors, and interpolation), multiparms, expressions, animation, hidden parameters, spare templates, and unexpanded variables.
+- **Named Material Parameter Presets & Revisions**: Store and recall named material parameter variations and browse/restore previous asset revisions from the Inspector sidebar.
+- **In-Place Card Updates**: Drag edited nodes from Houdini's network editor onto an existing card and confirm **Update** to increment its revision and back up the prior version—without losing asset identity or overwriting unrelated cards. Native `.hda`/`.otl` cards stage and validate updated operator definitions safely.
+- **External Media Policy**: Geometry/USD references (`bgeo`/`bgeo.sc`, `.usd*`) retain their authored parameter paths rather than silently rewriting or duplicating source caches.
+
+### HDA Discovery & Houdini Recipes
+- **Automatic Library HDA Registration**: Recursively indexes `.hda`, `.hdalc`, `.hdanc`, `.otl`, `.otllc`, and `.otlnc` files within enabled libraries using a bounded startup walk budget plus background scan completion.
+- **Exact Definition Selection & Recipes**: Loading an HDA card selects that exact file's definition so stale same-named operators in other libraries do not shadow it. Houdini Data recipe libraries install into Houdini's native Recipes menus.
+
+### Blender-to-USD Conversion Pipeline
+- Automatically discovers `.blend` assets and converts them on demand (or in background batches with cancellation and per-file error reporting) to sibling `.usd` files with USD Preview Surface materials for direct Houdini / Solaris import.
+
+---
+
+## SBSAR Material Editor & Live OpenPBR Viewport
+
+Double-clicking or editing an `.sbsar` card opens the dedicated floating **`SbsarEditorDialog`** window **maximized**, presenting all exposed Substance parameters alongside a live interactive lookdev viewport and manual high-resolution PBR map baker.
+
+### Lookdev Rendering & Shader Pipeline
+- **OpenPBR 1.0 Surface Shading**:
+  - **EON Diffuse BRDF**: Energy-Preserving Oren-Nayar (`openPBR_EON_Diffuse`) for accurate rough and grazing diffuse response.
+  - **Conductor F82-Tint Fresnel**: Physical metallic edge tinting (`openPBR_ConductorF82`) paired with dielectric F0 = 0.04 (`IOR 1.5`).
+  - **Height-Correlated Smith-GGX & Multi-Scattering**: `V_SmithGGXCorrelated` visibility with multi-bounce energy compensation (`envBRDFApprox`) and Kaplanyan-Hill geometric specular anti-aliasing (`dFdx`/`dFdy`).
+  - **IEC 61966-2-1 Color Pipeline + AgX Tone Mapping**: Exact `sRGBToLinear` decode, **AgX Lookdev tone mapping** (`agxDefaultContrastApprox` + `agxTonemap`) for hue-preserving highlights, and sRGB OETF with screen-space dithering.
+- **Studio Lighting, IBL & Surface Relief**:
+  - **6 Built-In HDRI Environments**: `Studio Softbox`, `Studio Tomoco`, `Warm Sunset`, `Overcast Sky`, `Showroom`, and `Dark Rim` with live Exposure (`EV`) adjustment and blurred 3D studio backdrop.
+  - **3-Point Direct + Multi-Tap IBL**: Calibrated Key, Fill, and 3D Rim lights paired with a 5-tap hemisphere diffuse irradiance probe (`evalIrradiance`) and Frostbite dominant-direction multi-tap specular IBL (`evalSpecularIBL`).
+  - **Steep Parallax & Real Vertex Displacement**: 16-step Steep POM with 5 binary refinement steps and height self-shadowing on `Plane`; live vertex normal displacement on subdivided 3D meshes (`Disp` control).
+  - **Hardware Filtering**: `1024px` (**1K**) default live preview (switchable `256` / `512` / `1024`), trilinear mipmaps (`LinearMipMapLinear`), up to `8x` anisotropic filtering, and a `4x` MSAA / 24-bit depth requested surface format.
+- **6 High-Tessellation Surfaces & 2D Inspection**:
+  - `Plane`, `Rounded Cube`, `Cube`, `Sphere`, `Rounded Cylinder`, and `Cylinder`, plus individual raw 2D map tabs (`Base Color`, `Normal`, `Roughness`, `Metalness`, `Height`, `AO`, `Emissive`, `Opacity`, `ARM`) and auto-detected DirectX/OpenGL normal Y-flip.
+- **Smart Map Baking & Versioning**:
+  - Auto-detects channels actually exported by the `.sbsar` and preselects/enables only available maps.
+  - Bakes `1K`–`8K` textures directly into the material folder with optional `Version` variant tags grouped under the material's Inspector **Versions** list.
+
+### Viewport Controls
+
+| Surface Mode | Left-Drag (`LMB`) | Middle-Drag (`MMB`) | Right-Drag / `Shift+LMB` | Scroll Wheel | Double-Click |
+| --- | --- | --- | --- | --- | --- |
+| **Plane** (OpenPBR Combined) | Rotate HDRI light infinitely (uncapped) | Pan seamlessly across tiled repeats (at any zoom) | Pan when zoomed (`> 1.0x`) | Zoom (`1.0x`–`6.0x`) | Reset view, pan & HDRI |
+| **3D Surfaces** (`Sphere`, `Rounded Cube`, etc.) | Orbit camera around surface | Pan camera target in view plane | Rotate HDRI light infinitely (uncapped) | Dolly camera (`1.5`–`4.8`) | Reset orbit, pan & HDRI |
+| **2D Channel Tabs** | — | Pan when zoomed | Pan when zoomed | Zoom (`1.0x`–`6.0x`) | Reset zoom & pan |
+
+---
+
+## Installation & Setup
+
+### Option 1: Automatic Registration (Recommended)
+1. Extract or clone **SoulAssetLib** to a persistent folder on disk.
+   *(If upgrading an existing setup, copy over your `user_libraries.json` rather than committing it.)*
+2. Launch SideFX Houdini and open **Windows → Python Shell**.
+3. Run [`install_soulassetlib.py`](install_soulassetlib.py):
+   ```python
+   exec(open(r"PATH/TO/SoulAssetLib/install_soulassetlib.py", encoding="utf-8").read())
+   ```
+   This backs up any prior registration as `SoulAssetLib.json.bak` and writes a literal package path to `$HOUDINI_USER_PREF_DIR/packages/SoulAssetLib.json`.
+4. **Restart Houdini**, then open **SoulAssetLib → Asset Browser** from the top menu bar.
+
+### Option 2: Manual Houdini Package Install
+Copy [`SoulAssetLib.json`](SoulAssetLib.json) into `$HOUDINI_USER_PREF_DIR/packages/SoulAssetLib.json` and replace `EDIT_ME_TO_SOULASSETLIB_ROOT_ABSOLUTE_PATH` with the absolute path to your `SoulAssetLib` directory.
+
+### Library Variables & Preferences
+- SoulAssetLib does **not** inject global installation, cache, vendor, or shared root environment variables.
+- Register your library folders first, then configure each library's optional **Houdini Variable** inside its library settings; only explicitly configured library variables are exported.
+
+---
+
+## Supported Libraries & Formats
+
+| Category | Supported Formats & Integrations |
+| --- | --- |
+| **Libraries & Vendors** | Local/User folders, Poly Haven, Quixel Megascans, Fab, Greyscalegorilla, KitBash3D / Cargo, OBJ+MTL |
+| **3D Geometry & Scenes** | `.usd`, `.usda`, `.usdc`, `.usdz`, `.bgeo`, `.bgeo.sc`, `.fbx`, `.obj`+`.mtl`, `.vdb`, `.blend` (via USD conversion) |
+| **Materials & Textures** | `.sbsar`, PBR texture sets, OpenPBR / Karma / MaterialX / Shader networks, `.exr`, `.hdr`, `.png`, `.jpg`, `.tif` |
+| **Houdini Native** | `.hda`, `.hdalc`, `.hdanc`, `.otl`, `.otllc`, `.otlnc`, Houdini Recipes, JSON node/network snapshots, `.ase` palettes |
+
+---
+
+## Houdini Menu & Pipeline Utilities
+
+Registered via [`MainMenuCommon.xml`](MainMenuCommon.xml), [`OPmenu.xml`](OPmenu.xml), [`PARMmenu.xml`](PARMmenu.xml), and [`scripts/456.py`](scripts/456.py):
+
+- **SoulAssetLib → Asset Browser**: Opens the floating Asset Browser Python Panel (`SoulAssetBrowser`).
+- **SoulAssetLib → Project Variables & File Link Manager...**: Manage per-library Houdini environment variables and inspect/remap file links (`soul_tools/project_vars_ui.py`).
+- **SoulAssetLib → Relink Files / Collect Files**: Repath broken external dependencies or collect scene assets into portable project structures (`soul_pipeline/dialog.py`).
+- **File → Save Incremental [Soul]**: Versioned `.hip` saving helper (`soul_tools/save_incremental.py`).
+- **Included HDAs**: [`otls/SOUL_Karma_Preview.hda`](otls/SOUL_Karma_Preview.hda) and [`otls/SOUL_Atlas_Splitter.hda`](otls/SOUL_Atlas_Splitter.hda).
+
+---
+
+## Project Structure
+
+```text
+SoulAssetLib/
+├── SoulAssetLib.json                # Houdini package manifest template
+├── install_soulassetlib.py          # Interactive Houdini package installer
+├── MainMenuCommon.xml               # Top menu bar entries (SoulAssetLib + File)
+├── OPmenu.xml / PARMmenu.xml        # Node & parameter context menu hooks
+├── AssetGallerySourceMenu.xml       # Solaris gallery integration
+├── MaterialCatalogSourceMenu.xml    # Solaris material catalog integration
+├── user_libraries.template.json     # Clean template for user library definitions
+├── docs/                            # POLYHAVEN.md and TESTING.md
+├── otls/                            # SOUL_Karma_Preview.hda, SOUL_Atlas_Splitter.hda
+├── presets/                         # ShaderMix shader & edge-wear presets
+├── python_panels/                   # SoulAssetBrowser.pypanel definition
+├── scripts/                         # Houdini startup script (456.py)
+├── themes/                          # UI themes (default, minimal, neutral, xsi)
+├── tests/                           # Unit & Houdini integration test suites
+├── python3.13libs/                  # Python 3.13 sys.path bootstrap (pythonrc.py)
+└── python3.11libs/
+    ├── soul_asset_browser/          # Browser UI, SBSAR editor, OpenPBR shader & readers
+    ├── soul_dragdrop/               # Drag-and-drop import/update service
+    ├── soul_pipeline/               # Material presets, Blender->USD, relink/collect
+    └── soul_tools/                  # Incremental save, project vars, scene/USD deps
 ```
 
-3. Restart Houdini. Open **SoulAssetLib > Asset Browser**.
-4. Add your existing asset folders in Libraries. Library contents are not copied.
+---
 
-The installer registers this folder for the current Houdini version. Re-run it for other versions as needed.
+## Performance Architecture
 
-## Use project collections
+- **Zero-Churn Imports & Config Caching**: Normal panel launches skip redundant `importlib.reload` passes; machine settings parse once per file mtime/size signature.
+- **Lazy In-Process Thumbnail & Scan Caching**: Uses OpenImageIO in-process resizing (falling back to `hoiiotool` when needed), reuses walker directory listings during vendor detection, and avoids rewriting unchanged SQLite identity rows.
+- **Vectorized Procedural Preview Meshes**: `sbsar_meshes.py` generates subdivided 3D meshes (`Cube` / `Rounded Cube` 49k tris, `Sphere` 22.5k tris, `Cylinder` / `Rounded Cylinder` 24k–32k tris) in ~12 ms total via NumPy, cached with `@lru_cache` and uploaded lazily per shape to OpenGL VBO/EBOs.
+- **UI & Shader Responsiveness**: Caches shared theme QSS strings, batches incremental filesystem watcher updates cleanly, and coalesces live `.sbsar` cooking with rapid slider drags.
 
-Select cards in the browser, then **Manage > New from selected assets**.
-Use **Add selected** to add cards to any existing collection. Choose a collection
-in the dropdown to see its members across indexed libraries. Choose
-**All — normal browsing** to return to the usual folder view.
+---
 
-Removing membership or deleting a collection does not delete any assets.
-Collections are stored in `project_collections.json` beside this README.
-Multiple panels can refresh their list using **Manage > Refresh collections**.
+## Testing & Verification
 
-## Current limitations
+Run targeted unit and OpenGL tests through Houdini's `hython.exe` with isolated test preferences so your active Houdini user config and tag database stay untouched:
 
-- Membership uses library name, relative folder, asset name and type. Changing
-  the physical library root keeps membership when the relative layout is the same.
-  Renaming libraries/assets or moving assets internally requires re-adding them.
-- Only indexed assets can appear; disabled/offline libraries retain saved membership.
-- Maps mode can expose different entries from grouped-material mode; save and
-  browse the relevant asset representation consistently in this first version.
-- If a crash leaves `project_collections.lock`, close every Houdini instance
-  before removing that lock. The JSON remains intact.
-- Houdini import/render behavior and visual layout still require an in-app smoke test.
+```powershell
+$env:PYTHONPATH="F:\Houdini\SoulAssetLib-dev\SoulAssetLib\python3.11libs"
+$env:HOUDINI_USER_PREF_DIR="$env:TEMP\sal_test_prefs\houdini__HVER__"
+$env:SOUL_ASSET_ID_DB="$env:TEMP\sal_test_prefs\ids.sqlite"
+& "D:\Houdini 22.0.508\bin\hython.exe" -B -m unittest tests.test_substance_watcher tests.test_asset_delete_cache tests.test_performance_and_fixes tests.test_del_key_and_var_delete tests.test_thumbnail_pipeline_overhaul -v
+```
 
-## Next milestones
+See [docs/TESTING.md](docs/TESTING.md) for testing conventions and [`tests/verify_in_houdini.py`](tests/verify_in_houdini.py) / [`tests/verify_updates_in_houdini.py`](tests/verify_updates_in_houdini.py) for interactive Houdini session roundtrip verification.
 
-1. Visual HDA presets with version metadata and thumbnail capture.
-2. COP assets connecting generators, named outputs, bake settings and materials.
-3. Publishing validation and explicit reports for dependencies outside a selection.
-4. Published asset versions, scene usage tracking and deliberate updates.
+---
 
-Tests: `python -m unittest discover -s tests -v` (Houdini is not required).
+## Additional Documentation
 
+- [Poly Haven Integration](docs/POLYHAVEN.md)
+- [Testing Guide](docs/TESTING.md)
+- [UI Themes Guide](themes/README.md)
 
-## Original dependency tools (0.2.0)
+---
 
-### Saving material networks
+## License & Third-Party Notices
 
-1. Select a writable destination folder in the browser's library tree.
-2. Drag material builders, a Material Library LOP, or a selection of shader nodes
-   from Houdini's Network Editor onto that folder or the asset grid. Alternatively
-   click **Save selected material network...** above the browser controls.
-3. Name the asset. Multiple sibling nodes are saved together, keeping shared wires.
-4. Load the resulting node asset through the browser into a compatible network.
-   Loose shader selections require the same parent network type as their source.
-   Full builders saved from `/mat`, `/shop` or `/stage` can fall back to that context.
-
-Nodes remain editable; existing locked HDA nodes retain their existing definitions
-and lock state. Required renderer plugins/custom node definitions must be installed.
-Texture paths, expressions and external scene references retain their original
-values; this feature does not embed textures or reconnect unselected external nodes.
-Include all required sibling nodes, or save their containing material builder.
-Use Collect Files separately when preparing a portable scene. Native snapshots
-are Houdini-version-dependent, just like native scene data. New saves use native
-snapshots; previous JSON node-tree assets remain supported.
-
-Material snapshot serialization and rollback are verified with a mocked HOM
-adapter; native save/load round trips still need testing in licensed Houdini.
-
-### File formats
-
-The browser already recognizes FBX, OBJ, Alembic (.abc), glTF/GLB,
-USD/USDA/USDC/USDZ, BGEO/BGEO.SC, VDB and Redshift proxies (.rs).
-Actual import/render support depends on Houdini and installed renderer plugins.
-The dependency collector accepts any local file extension exposed by Houdini's
-file-reference API; it is not restricted to USD.
-
-| Format | Dependency collection |
-| --- | --- |
-| FBX, ABC, GLB, BGEO, RS | Copies directly referenced files without changing their bytes |
-| VDB / geometry sequences | Collects existing frames and preserves frame tokens |
-| OBJ + MTL | Recursively collects material libraries and texture maps; rewrites copied references |
-| glTF | Collects external buffers and images; retains embedded data URIs |
-| USD/USDA/USDC | Recursively collects layers and asset paths; rewrites copied references |
-| Images / UDIM textures | Collects directly referenced files and existing matching tiles |
-| USDZ | Recognized by browser; dependency collection currently reports it as unsupported |
-
-Embedded dependencies inside opaque binaries such as FBX/GLB are not inspected.
-External textures must be exposed as Houdini file references to be collected.
-This is broad file support, not a guarantee of every format or vendor extension.
-OBJ/MTL and glTF companion parsing currently expects UTF-8 text.
-
-### Updating an existing installation
-
-Close Houdini and back up your current SoulAssetLib folder. Extract the new
-SoulAssetLib folder over the existing installation, replacing matching code files.
-Keep your existing library/settings JSON files. Restart Houdini. If the installation
-path stays the same, its package registration does not need to change.
-
-Validation: automated filesystem, USD and adapter tests plus offscreen Qt dialog
-construction. Full live Houdini import, HDA embedding and scene-copy validation
-remain pending: this development environment could not acquire a Houdini license.
-
-Open **SoulAssetLib > Relink Files** or **Collect Files**. These are original
-tools. This build removes edition restrictions across the bundled browser and tools.
-
-### Relink
-
-Scan the scene, choose a search folder, optionally supply an old/new root mapping,
-then review the checked replacements before applying. Only unique exact-name
-matches and validated root mappings are proposed automatically. Ambiguous matches
-remain unchecked: narrow the search folder or specify a root mapping.
-Paths with $F, $F4, ${F4}, <UDIM>, printf frame tokens or hashes keep their tokens.
-All matching existing files are included; missing frame/tile ranges are not inferred.
-Changes are one Houdini undo group, with an old/new-path JSON history stored in
-the Houdini preferences' `soulassetlib/relink-history` directory.
-
-### Collect
-
-Scan, choose a parent folder, review the destination, and collect into a new
-timestamped folder. Existing folders are never overwritten. Includes unique
-dependencies, collision-resistant paths, SHA-256 checksums and a JSON manifest.
-File-backed USD references, payloads, sublayers and asset-valued texture paths
-are traversed recursively; only copied layers are rewritten with relative paths.
-Optional ZIP export. Cancellation leaves explicitly incomplete output.
-
-Optional scene copy requires a saved scene and a separate hython process (and
-an available Houdini license). The interactive scene is never changed by Collect.
-The new scene references `$HIP/dependencies/...`; marked output parameters are
-redirected into `$HIP/render`. Custom job variables and non-file string parameters
-are not localized. A dependency bundle alone contains files and a remapping manifest,
-not an automatically remapped scene. Copies of scenes should be smoke-tested before delivery.
-
-### Boundaries of this version
-
-- Missing dependencies, custom resolver paths, USDZ/package paths, parameter
-  expressions/keyframes and unrecognized external non-parameter references
-  block collection and appear in the scan for manual review.
-- Relink edits direct Houdini file parameters. Missing references inside USD
-  layers can be repaired into a new layer graph; originals remain unchanged.
-  Missing OBJ/MTL/glTF sidecars are reported and block collection; repair those
-  source references before collecting.
-- External HDA libraries are collected. Optional scene-copy processing embeds
-  their definitions in the copied scene. This requires validation in licensed Houdini.
-- Output detection uses Houdini's `filechooser_mode` metadata. Review scan rows
-  for custom nodes whose input/output metadata may be incomplete.
-- Locked or changed parameters are rejected before relinking. Keep the scene
-  unchanged while an operation runs. Run Scan again after editing or saving it.
-- Long file copies and USD reads cancel between operations, not in the middle
-  of a blocking filesystem call. Close is deferred until the worker finishes.
-
-API references used for the original implementation:
-https://www.sidefx.com/docs/houdini/hom/hou/fileReferences.html
-https://www.sidefx.com/docs/houdini/hom/hou/hipFile.html
-https://openusd.org/release/api/dependencies_8h.html
+See [LEGAL-NOTICE.md](LEGAL-NOTICE.md). The bundled `send2trash` module retains its original license under [`python3.11libs/soul_asset_browser/_vendor/send2trash/LICENSE`](python3.11libs/soul_asset_browser/_vendor/send2trash/LICENSE).
