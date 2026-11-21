@@ -91,6 +91,38 @@ Several downloaded assets can share one library without hiding unrelated files.
 Existing files are never silently overwritten. Older nested downloads still scan.
 See [docs/POLYHAVEN.md](docs/POLYHAVEN.md).
 
+## SBSAR Material Editor & Live OpenPBR Preview
+
+Opening an `.sbsar` asset's editor launches the dedicated floating
+`SbsarEditorDialog` window maximized, exposing Substance parameters alongside a
+live **1K (`1024px`)** interactive preview (switchable between `256`, `512`,
+and `1024` pixels) and manual PBR texture baking with optional version/variant
+naming. Available exportable SBSAR maps are auto-detected and preselected in the
+Bake controls while unavailable channels are disabled.
+
+- **OpenPBR 1.0 Hardware GLSL Viewport**: GLSL 3.30 Core shader (with automatic
+  GLSL 1.20 and NumPy CPU fallbacks) featuring Energy-Preserving Oren-Nayar
+  (EON) diffuse, Conductor F82-Tint Fresnel, Height-Correlated Smith-GGX,
+  multi-scattering energy compensation, Kaplanyan-Hill geometric specular AA,
+  exact IEC 61966-2-1 sRGB EOTF, **AgX Lookdev tone mapping**, 3-point direct
+  lighting (Key/Fill/3D Rim), 5-tap hemisphere diffuse irradiance, Frostbite
+  dominant-direction multi-tap specular IBL, Steep Parallax Occlusion Mapping +
+  height self-shadowing on `Plane`, real vertex height displacement on 3D
+  surfaces, trilinear mipmaps with `8x` anisotropic filtering, and a `4x` MSAA
+  requested surface format.
+- **Predefined Studio HDRIs & Preview Surfaces**: Switch live between 6
+  built-in HDRI environments (`Studio Softbox`, `Studio Tomoco`, `Warm Sunset`,
+  `Overcast Sky`, `Showroom`, `Dark Rim`) with Exposure (`EV`) and Displacement
+  controls, and 6 high-tessellation surfaces (`Plane`, `Rounded Cube`, `Cube`,
+  `Sphere`, `Rounded Cylinder`, `Cylinder`), plus individual 2D channel tabs.
+- **Viewport Controls**:
+  - `Plane`: Left-drag for infinite uncapped HDRI rotation, Middle-drag (MMB)
+    to pan seamlessly across repeating tile boundaries at any zoom, scroll wheel
+    to zoom, and double-click to reset.
+  - 3D Surfaces: Left-drag to orbit, Right-drag or `Shift+Left-drag` for
+    infinite uncapped HDRI rotation, Middle-drag (MMB) to pan the camera target,
+    scroll wheel to dolly, and double-click to reset.
+
 ## Performance
 
 - Normal panel opening no longer reloads the modules it just imported. Explicit
@@ -101,14 +133,19 @@ See [docs/POLYHAVEN.md](docs/POLYHAVEN.md).
 - Numbered-file override normalization is reused across directory lookups.
 - Native snapshots avoid Python-level parameter traversal and use compact JSON.
 - Retry validation reuses its checksum results instead of hashing staged files twice.
+- High-tessellation procedural 3D preview meshes (`sbsar_meshes.py`) use
+  vectorized NumPy generation with `@lru_cache` and lazy per-shape OpenGL
+  VBO/EBO upload, paired with coalesced SBSAR preview cooking.
+- Shared theme QSS stylesheets, grid/tree filtering, and thumbnail/SQLite cache
+  paths avoid redundant disk I/O and style regeneration during UI updates.
 
 ## Validation
 
-See [docs/TESTING.md](docs/TESTING.md). Live licensed Houdini validation remains outstanding:
-the local hython executable fails before Python starts with Windows error 623
-(Illegal System DLL Relocation). `tests/verify_in_houdini.py` and `tests/verify_updates_in_houdini.py` are provided for a
-native roundtrip check of wrangle code, hidden strings, variables, expressions,
-ramps and bgeo/USD references in a working Houdini session.
+See [docs/TESTING.md](docs/TESTING.md). Core addon modules and live OpenGL
+SBSAR shader/mesh paths are verified via Houdini's `hython.exe -B` test runner
+with isolated preferences; `tests/verify_in_houdini.py` and
+`tests/verify_updates_in_houdini.py` remain available for interactive scene
+roundtrip checks inside a running Houdini session.
 
 No new addon buttons, shortcuts, or menu entries were added.
 
