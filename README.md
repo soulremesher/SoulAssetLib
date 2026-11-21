@@ -35,7 +35,7 @@
 - **Poly Haven Direct Downloads**: Download HDRIs (`.exr`/`.hdr`), texture maps, and models directly into any selected writable library root without extra addon-forced asset/resolution nesting (see [docs/POLYHAVEN.md](docs/POLYHAVEN.md)).
 - **Persistent Asset Identity, Tagging & Project Collections**: SQLite-backed tag indexing (`asset_tags.sqlite3`), project-scoped collections, search/type/tag filters, and stable asset identity tracking across revisions.
 - **Live Filesystem Watching**: Debounced directory watchers keep asset trees and flat views synchronized in place without blocking the UI thread.
-- **Custom Themes**: Built-in `default`, `minimal`, `neutral`, and `xsi` themes configured via JSON + QSS under `themes/`.
+- **Houdini-Adaptive UI Styling**: Automatically derives UI colors and painter tokens from the active SideFX Houdini theme and palette.
 
 ### Native Snapshots, Presets & Card Updates
 - **Exact Native Houdini Snapshots**: Save and restore shader networks, wrangle setups, node presets, ramps (preserving full keys, colors, and interpolation), multiparms, expressions, animation, hidden parameters, spare templates, and unexpanded variables.
@@ -144,7 +144,7 @@ SoulAssetLib/
 ├── presets/                         # ShaderMix shader & edge-wear presets
 ├── python_panels/                   # SoulAssetBrowser.pypanel definition
 ├── scripts/                         # Houdini startup script (456.py)
-├── themes/                          # UI themes (default, minimal, neutral, xsi)
+├── themes/                          # Base UI theme styling & token assets
 ├── tests/                           # Unit & Houdini integration test suites
 ├── python3.13libs/                  # Python 3.13 sys.path bootstrap (pythonrc.py)
 └── python3.11libs/
