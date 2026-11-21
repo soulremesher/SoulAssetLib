@@ -13357,8 +13357,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         else:
             if self._preview.force_material_checked():
                 entry.metadata['_force_material'] = True
-            if self._preview.force_atlas_checked():
-                entry.metadata['_force_atlas'] = True
             self._on_load_requested(entry)
 
     def _warn_renderer_unavailable(self, err):
@@ -13673,7 +13671,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         # Flags snapshot at the gesture; the load runs a tick later so the drop event can return and release Qt's drag cursor.
         flags = (self._preview.material_only_checked(),
                  self._preview.force_material_checked(),
-                 self._preview.force_atlas_checked(),
                  self._shift_held(),
                  self._ctrl_held() == self._viewport_drop_component,
                  self._preview.single_usd_node_checked())
@@ -13681,19 +13678,19 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                                                         use_absolute, *flags))
 
     def _run_drop_now(self, entries, drop_pos, renderer, use_absolute,
-                      mat_only, force_mat, force_atlas, replace_sel, whole_object,
+                      mat_only, force_mat, replace_sel, whole_object,
                       single_usd_node=None):
         if not self._loader.ensure_local(entries):
             return
         run = lambda: self._exec_drop(entries, drop_pos, renderer, use_absolute,
-                                      mat_only, force_mat, force_atlas, replace_sel,
+                                      mat_only, force_mat, replace_sel,
                                       whole_object, single_usd_node)
         if self._queue_nas_pull(entries, run):
             return
         run()
 
     def _exec_drop(self, entries, drop_pos, renderer, use_absolute,
-                   mat_only, force_mat, force_atlas, replace_sel, whole_object=False,
+                   mat_only, force_mat, replace_sel, whole_object=False,
                    single_usd_node=None):
         import hou
         from soul_pipeline.blend_ui import prepare_entries
@@ -13711,15 +13708,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             with hou.undos.group('SoulAssetLib: Batch Load'):
                 self._loader.begin_batch(replace_selected=replace_sel,
                                          single_usd_node=single_usd_node)
-                # stamp BEFORE grouping: the crowd predicate excludes
-                # _force_atlas entries, so a force-atlas drop must not be
-                # eaten by a crowd that groups before the stamp lands
-                if not mat_only:
+                if not mat_only and force_mat:
                     for e in entries:
-                        if force_mat:
-                            e.metadata['_force_material'] = True
-                        if force_atlas:
-                            e.metadata['_force_atlas'] = True
+                        e.metadata['_force_material'] = True
                 groups, solo = ([], entries) if mat_only \
                     else self._loader.instance_crowd_groups(entries)
                 shared, solo = ([], solo) if mat_only \

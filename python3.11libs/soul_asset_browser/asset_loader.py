@@ -3820,10 +3820,8 @@ class AssetLoader:
 
     @staticmethod
     def _entry_is_atlas(entry: AssetEntry) -> bool:
-        """True for a native atlas asset OR a texture the user opted to import as
-        an atlas (the preview-panel 'Import as Atlas' checkbox stamps _force_atlas)."""
-        return (entry.asset_type == 'atlas'
-                or bool((entry.metadata or {}).get('_force_atlas')))
+        """True for a native atlas asset."""
+        return entry.asset_type == 'atlas'
 
     def load(self, entry: AssetEntry, renderer_name: str, use_absolute: bool = False):
         use_absolute = self._library_use_absolute(entry, use_absolute)
@@ -3886,9 +3884,8 @@ class AssetLoader:
             elif entry.asset_type == 'palette':
                 return self._load_palette(entry, renderer_name)
         finally:
-            # Transient per-load flags — consume even on failure/early-return so a
+            # Transient per-load flag — consume even on failure/early-return so a
             # stale stamp can't misroute later loads or serialize into the scan cache.
-            entry.metadata.pop('_force_atlas', None)
             entry.metadata.pop('_force_material', None)
 
     def load_material_only(self, entry: AssetEntry, renderer_name: str,
@@ -6540,7 +6537,7 @@ class AssetLoader:
             force_material = entry.metadata.pop('_force_material', False)
             with hou.undos.group('SoulAssetLib: Import Model'):
                 if is_atlas:
-                    self._load_atlas_lop(entry, net_pwd, renderer_name, use_absolute)
+                    self._load_material(entry, renderer_name, use_absolute=use_absolute)
                 else:
                     self._load_model_lop(entry, net_pwd, renderer_name, use_absolute,
                                          force_material=force_material)
@@ -6910,57 +6907,6 @@ class AssetLoader:
 
         return assign
 
-    def _load_atlas_lop(self, entry, net_pwd, renderer_name, use_absolute):
-        """Import an atlas asset into a Solaris/LOPs stage via sopcreate."""
-        from . import usd_baker
-
-        renderer_name = self._lop_material_renderer(renderer_name)
-
-        safe_name = _safe_node_name(entry.name)
-
-        texture_files = {}
-        with contextlib.suppress(Exception):
-            texture_files = entry.library.get_asset_files(entry) or {}
-        if not use_absolute:
-            texture_files = {k: self._relativize(v, allow_spaces=True)
-                             for k, v in texture_files.items()}
-
-        net_before = set(net_pwd.children())
-
-        try:
-            sc = usd_baker.build_sopcreate_atlas(
-                texture_files, stage_node=net_pwd, safe_name=safe_name)
-
-            final_node = self._create_lop_material_chain(
-                entry, net_pwd, sc, renderer_name, use_absolute,
-                dedicated_matlib=True)
-        except Exception as e:
-            hou.ui.displayMessage(
-                'LOP atlas import failed:\n{}'.format(e),
-                severity=hou.severityType.Error,
-            )
-            return
-
-        if final_node is None:
-            return
-
-        if entry.metadata.get('create_instances', False):
-            try:
-                final_node = self._build_lop_instance_chain(
-                    net_pwd, final_node, safe_name, geo_sopcreate=sc)
-            except Exception:
-                pass
-
-        final_node = self._apply_drop_world_pos_lop(net_pwd, final_node)
-        try:
-            final_node.setDisplayFlag(True)
-            final_node.setRenderFlag(True)
-        except Exception:
-            pass
-
-        _place_new_nodes(net_pwd, net_before, self._drop_pos_in_network(),
-                         anchor=final_node, layout=True)
-
     def _assign_volume_material(self, entry, parent, material_sop, builder, renderer_name):
         """Volume shader on the material SOP and, when it is still empty, on the geo OBJ."""
         mat_parent = self._resolve_mat_parent(entry.name, parent, append_to_selected=False)
@@ -7216,7 +7162,6 @@ class AssetLoader:
                     and entry.metadata.get('create_instances')
                     and not entry.metadata.get('vars')
                     and not entry.metadata.get('pack_models')
-                    and not entry.metadata.get('_force_atlas')
                     and len(entry.metadata.get('parts') or []) <= 1
                     and not entry.metadata.get('is_sequence')
                     and not is_vdb(path)
@@ -7341,7 +7286,6 @@ class AssetLoader:
             path = (e.metadata or {}).get('file', '')
             return (e.asset_type == 'model' and path
                     and not e.metadata.get('vars')
-                    and not e.metadata.get('_force_atlas')
                     and not e.metadata.get('pack_models')
                     # _load_model routes multi-part Cargo kits to /obj — the
                     # Solaris loader imports only their first part
@@ -7399,7 +7343,6 @@ class AssetLoader:
             if (entry.asset_type in ('model', 'plant')
                     and (path or meta.get('vars') or meta.get('usd_vars'))
                     and not meta.get('create_instances')
-                    and not meta.get('_force_atlas')
                     and not meta.get('pack_models')
                     and len(meta.get('parts') or []) <= 1
                     and not is_vdb(path)):
@@ -7468,7 +7411,6 @@ class AssetLoader:
                 failed(entry, exc)
             finally:
                 entry.metadata.pop('_force_material', None)
-                entry.metadata.pop('_force_atlas', None)
         if not group:
             return
         net_pwd = self._lop_drop_target()
@@ -7486,7 +7428,6 @@ class AssetLoader:
         with hou.undos.group('SoulAssetLib: Import Model'):
             for entry in group:
                 force_material = entry.metadata.pop('_force_material', False)
-                entry.metadata.pop('_force_atlas', None)
                 try:
                     if self._ensure_cached(entry) is False:
                         continue
@@ -7712,7 +7653,6 @@ class AssetLoader:
                 # member — a crowd member never passes through load(), whose
                 # finally block normally owns this cleanup
                 force_material = e.metadata.pop('_force_material', False)
-                e.metadata.pop('_force_atlas', None)
                 if self._ensure_cached(e) is False:
                     continue  # its own warning dialog already explained why
                 pre = set(net_pwd.children())

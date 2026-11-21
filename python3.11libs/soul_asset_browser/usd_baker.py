@@ -1430,49 +1430,6 @@ def build_sopcreate_plant(fbx_paths: list, stage_node=None,
     return sc
 
 
-def build_sopcreate_atlas(texture_files: dict, stage_node=None,
-                          safe_name: str = 'atlas'):
-    """Wrap an atlas 1m grid carrier inside a sopcreate LOP.
-
-    *texture_files* maps channel names to (already-relativized) paths.
-    Returns the sopcreate LOP node.
-    """
-    import hou
-
-    if stage_node is None:
-        stage_node = hou.node('/stage')
-
-    sc = stage_node.createNode('sopcreate', safe_name)
-    pp = sc.parm('pathprefix')
-    if pp is not None:
-        pp.set('/' + safe_name)
-
-    create = sc.node('sopnet/create')
-    if create is None:
-        return sc
-
-    hda_node = create.createNode('grid', safe_name)
-    try:
-        hda_node.parm('orient').set('zx')
-        hda_node.parm('sizex').set(1.0)
-        hda_node.parm('sizey').set(1.0)
-        hda_node.parm('rows').set(2)
-        hda_node.parm('cols').set(2)
-    except Exception:
-        pass
-
-    out = create.createNode('null', 'OUT_' + safe_name)
-    out.setInput(0, hda_node)
-    try:
-        out.setDisplayFlag(True)
-        out.setRenderFlag(True)
-    except hou.Error:
-        pass
-    create.layoutChildren()
-
-    return sc
-
-
 def _populate_componentgeometry(comp_geo, src: str, proxy_reduce_pct: int,
                                 import_settings: dict = None,
                                 skip_proxy: bool = False,

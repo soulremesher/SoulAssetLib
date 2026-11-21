@@ -35,7 +35,7 @@
 - **Poly Haven Direct Downloads**: Download HDRIs (`.exr`/`.hdr`), texture maps, and models directly into any selected writable library root without extra addon-forced asset/resolution nesting (see [docs/POLYHAVEN.md](docs/POLYHAVEN.md)).
 - **Persistent Asset Identity, Tagging & Project Collections**: SQLite-backed tag indexing (`asset_tags.sqlite3`), project-scoped collections, search/type/tag filters, and stable asset identity tracking across revisions.
 - **Live Filesystem Watching**: Debounced directory watchers keep asset trees and flat views synchronized in place without blocking the UI thread.
-- **Custom Themes**: Built-in `default`, `minimal`, `neutral`, and `xsi` themes configured via JSON + QSS (see [themes/README.md](themes/README.md)).
+- **Custom Themes**: Built-in `default`, `minimal`, `neutral`, and `xsi` themes configured via JSON + QSS under `themes/`.
 
 ### Native Snapshots, Presets & Card Updates
 - **Exact Native Houdini Snapshots**: Save and restore shader networks, wrangle setups, node presets, ramps (preserving full keys, colors, and interpolation), multiparms, expressions, animation, hidden parameters, spare templates, and unexpanded variables.
@@ -184,7 +184,6 @@ See [docs/TESTING.md](docs/TESTING.md) for testing conventions and [`tests/verif
 
 - [Poly Haven Integration](docs/POLYHAVEN.md)
 - [Testing Guide](docs/TESTING.md)
-- [UI Themes Guide](themes/README.md)
 
 ---
 

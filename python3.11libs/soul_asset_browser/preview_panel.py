@@ -563,14 +563,6 @@ class PreviewPanel(QWidget):
         self._loop_check.toggled.connect(self._on_loop_toggled)
         settings_inner.addWidget(self._loop_check)
 
-        self._force_atlas_check = QCheckBox('Import as Atlas')
-        self._force_atlas_check.setToolTip(
-            'Import this texture as an atlas sheet on a 1m grid.'
-        )
-        self._force_atlas_check.setVisible(False)
-        self._force_atlas_check.toggled.connect(self._on_force_atlas_toggled)
-        settings_inner.addWidget(self._force_atlas_check)
-
         self._settings_placeholder = QLabel('No import settings.')
         self._settings_placeholder.setStyleSheet(theme.muted_label_style())
         settings_inner.addWidget(self._settings_placeholder)
@@ -713,7 +705,7 @@ class PreviewPanel(QWidget):
         ))
         any_checkbox_visible = any(w.isVisibleTo(self) for w in (
             self._instances_check, self._single_usd_node_check, self._material_only_check,
-            self._force_material_check, self._force_atlas_check,
+            self._force_material_check,
             self._loop_check, self._pack_models_row
         ))
 
@@ -797,7 +789,7 @@ class PreviewPanel(QWidget):
                       self._res_combo, self._uv_combo,
                       self._instance_method_combo,
                       self._instances_check, self._single_usd_node_check, self._material_only_check,
-                      self._force_material_check, self._force_atlas_check,
+                      self._force_material_check,
                       self._loop_check, self._pack_models_row):
                 w.setVisible(False)
             self._refresh_palette_interp_combo(entry)
@@ -815,7 +807,7 @@ class PreviewPanel(QWidget):
                       self._res_combo, self._uv_combo,
                       self._instance_method_combo, self._palette_interp_combo,
                       self._instances_check, self._single_usd_node_check, self._material_only_check,
-                      self._force_material_check, self._force_atlas_check,
+                      self._force_material_check,
                       self._loop_check, self._pack_models_row):
                 w.setVisible(False)
             self._versions_wrap.setVisible(False)
@@ -1009,15 +1001,6 @@ class PreviewPanel(QWidget):
         else:
             self._quiet_check(self._force_material_check, False)
 
-        # Import-as-Atlas: an explicit opt-in for a loose texture (off by default).
-        visible_atlas = entry.asset_type == 'texture' and entry.library is not None
-        self._force_atlas_check.setVisible(visible_atlas)
-        if visible_atlas:
-            entry.metadata.setdefault('force_atlas', False)
-            self._quiet_check(self._force_atlas_check, bool(entry.metadata['force_atlas']))
-        else:
-            self._quiet_check(self._force_atlas_check, False)
-
     def material_only_checked(self) -> bool:
         return (self._material_only_check.isVisible()
                 and self._material_only_check.isChecked())
@@ -1025,10 +1008,6 @@ class PreviewPanel(QWidget):
     def force_material_checked(self) -> bool:
         return (self._force_material_check.isVisible()
                 and self._force_material_check.isChecked())
-
-    def force_atlas_checked(self) -> bool:
-        return (self._force_atlas_check.isVisible()
-                and self._force_atlas_check.isChecked())
 
     def _rescale_thumbnail(self):
         avail = self._content_width()
@@ -1472,7 +1451,7 @@ class PreviewPanel(QWidget):
                   self._res_combo, self._uv_combo,
                   self._instance_method_combo, self._palette_interp_combo,
                   self._material_only_check, self._force_material_check,
-                  self._force_atlas_check, self._instances_check, self._single_usd_node_check,
+                  self._instances_check, self._single_usd_node_check,
                   self._loop_check, self._pack_models_row):
             w.setVisible(False)
         self._refresh_settings_section_header()
@@ -2063,16 +2042,6 @@ class PreviewPanel(QWidget):
 
             self._apply_to_selection(apply_one)
 
-    def _on_force_atlas_toggled(self, checked: bool):
-        if self._current_entry is not None:
-            self._current_entry.metadata['force_atlas'] = bool(checked)
-
-            def apply_one(entry):
-                entry.metadata['force_atlas'] = bool(checked)
-                return True
-
-            self._apply_to_selection(apply_one)
-
     def _on_load_clicked(self):
         if self._current_entry is not None:
             if self._material_only_check.isVisible() and self._material_only_check.isChecked():
@@ -2080,8 +2049,6 @@ class PreviewPanel(QWidget):
             else:
                 if self._force_material_check.isVisible() and self._force_material_check.isChecked():
                     self._current_entry.metadata['_force_material'] = True
-                if self._force_atlas_check.isVisible() and self._force_atlas_check.isChecked():
-                    self._current_entry.metadata['_force_atlas'] = True
                 self.load_requested.emit(self._current_entry)
 
     # ------------------------------------------------------------------
