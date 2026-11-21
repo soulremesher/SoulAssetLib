@@ -565,8 +565,7 @@ class PreviewPanel(QWidget):
 
         self._force_atlas_check = QCheckBox('Import as Atlas')
         self._force_atlas_check.setToolTip(
-            'Splits the packed pieces in this texture into individual cards on a '
-            'grid.\nRequires the Atlas Splitter HDA.'
+            'Import this texture as an atlas sheet on a 1m grid.'
         )
         self._force_atlas_check.setVisible(False)
         self._force_atlas_check.toggled.connect(self._on_force_atlas_toggled)

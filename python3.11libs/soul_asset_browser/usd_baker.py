@@ -1432,7 +1432,7 @@ def build_sopcreate_plant(fbx_paths: list, stage_node=None,
 
 def build_sopcreate_atlas(texture_files: dict, stage_node=None,
                           safe_name: str = 'atlas'):
-    """Wrap a SOUL atlas splitter HDA (or grid fallback) inside a sopcreate LOP.
+    """Wrap an atlas 1m grid carrier inside a sopcreate LOP.
 
     *texture_files* maps channel names to (already-relativized) paths.
     Returns the sopcreate LOP node.
@@ -1451,31 +1451,15 @@ def build_sopcreate_atlas(texture_files: dict, stage_node=None,
     if create is None:
         return sc
 
-    hda_node = None
+    hda_node = create.createNode('grid', safe_name)
     try:
-        hda_node = create.createNode('soul_atlas_splitter', safe_name)
-    except (hou.OperationFailed, hou.Error):
+        hda_node.parm('orient').set('zx')
+        hda_node.parm('sizex').set(1.0)
+        hda_node.parm('sizey').set(1.0)
+        hda_node.parm('rows').set(2)
+        hda_node.parm('cols').set(2)
+    except Exception:
         pass
-
-    if hda_node is None:
-        hda_node = create.createNode('grid', safe_name)
-        try:
-            hda_node.parm('orient').set('zx')
-            hda_node.parm('sizex').set(1.0)
-            hda_node.parm('sizey').set(1.0)
-            hda_node.parm('rows').set(2)
-            hda_node.parm('cols').set(2)
-        except Exception:
-            pass
-    else:
-        for parm_name, channel in (('opacity_texture', 'opacity'),
-                                   ('color_texture',   'basecolor')):
-            p = hda_node.parm(parm_name)
-            if p is None:
-                continue
-            path = texture_files.get(channel, '')
-            with contextlib.suppress(Exception):
-                p.set(path)
 
     out = create.createNode('null', 'OUT_' + safe_name)
     out.setInput(0, hda_node)

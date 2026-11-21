@@ -1,4 +1,4 @@
-/* Minimal — non-Houdini dark skin for JEAssetBrowser.
+/* Minimal — non-Houdini dark skin for SoulAssetBrowser.
    Pure QSS, no PNG assets. Double-brace placeholders are substituted from
    theme.json token values at apply time. Every colour here is a theme token —
    to reskin, change theme.json, not this file. */

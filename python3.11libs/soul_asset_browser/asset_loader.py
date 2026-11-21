@@ -320,8 +320,7 @@ _DEFAULT_IMPORT_SETTINGS = {
 _CARGO_BRIDGE_READER = 'kb3d_cargo_bridge'
 
 
-# VEX snippet for the instance-scatter wrangle. Mirrors the approved
-# live version in the SOUL_Atlas_Splitter authoring scene — kept here as a
+# VEX snippet for the instance-scatter wrangle — kept here as a
 # module-level string so the dispatcher reproduces it verbatim. Generic
 # name (no atlas-specific lock-in) so models can reuse it later.
 _INSTANCE_VEX = r'''int piece_count = chi("piece_count_override") > 0 ? chi("piece_count_override") : max(1, nuniqueval(1, "primitive", "variant"));
@@ -6633,8 +6632,7 @@ class AssetLoader:
             chain_root = None      # set to file_node below, or unpackusd for USD
 
             # Create the upstream geometry node:
-            # - atlas: prefer the SOUL_Atlas_Splitter HDA (leaf-card processor)
-            #   when installed; fall back to a 1m grid carrier when it isn't.
+            # - atlas: 1m grid carrier (already in metres)
             # - alembic: alembic SOP
             # - everything else: file SOP
             if retime_intr in ('instancefile', 'index'):
@@ -6651,45 +6649,15 @@ class AssetLoader:
                     if seq_fr:
                         file_node.parmTuple('f').set((seq_fr[0], seq_fr[1]))
             elif is_atlas:
-                file_node = None
+                file_node = parent.createNode('grid', safe_name)
                 try:
-                    file_node = parent.createNode('soul_atlas_splitter', safe_name)
-                except (hou.OperationFailed, hou.Error):
-                    file_node = None  # HDA not installed → fall back
-
-                if file_node is None:
-                    file_node = parent.createNode('grid', safe_name)
-                    try:
-                        file_node.parm('orient').set('zx')
-                        file_node.parm('sizex').set(1.0)
-                        file_node.parm('sizey').set(1.0)
-                        file_node.parm('rows').set(2)
-                        file_node.parm('cols').set(2)
-                    except Exception:
-                        pass
-                else:
-                    # Populate the HDA's two texture parms from the entry's
-                    # channel dict, honouring use_absolute the same way the
-                    # rest of the loader does.
-                    files = {}
-                    try:
-                        files = entry.library.get_asset_files(entry) or {}
-                    except Exception:
-                        files = {}
-                    for parm_name, channel in (('opacity_texture', 'opacity'),
-                                               ('color_texture',   'basecolor')):
-                        p = file_node.parm(parm_name)
-                        if p is None:
-                            continue
-                        path = files.get(channel, '')
-                        if not path and channel == 'basecolor':
-                            # A lone texture imported as atlas exposes only {'file': ...}
-                            # — feed it as the splitter's color input.
-                            path = files.get('file', '')
-                        if path and not use_absolute:
-                            path = self._relativize(path)
-                        with contextlib.suppress(Exception):
-                            p.set(path)
+                    file_node.parm('orient').set('zx')
+                    file_node.parm('sizex').set(1.0)
+                    file_node.parm('sizey').set(1.0)
+                    file_node.parm('rows').set(2)
+                    file_node.parm('cols').set(2)
+                except Exception:
+                    pass
             elif ext == '.bgeo' and len(entry.metadata.get('parts') or []) > 1:
                 # KB3D Cargo bridge kit: shop_materialpath (baked per part) drives _build_model_sop_chain's existing multi-material matching.
                 for i, p in enumerate(entry.metadata['parts']):
@@ -6747,14 +6715,6 @@ class AssetLoader:
             if (build_instances and entry.metadata.get('create_instances', False)
                     and file_node is not None
                     and new_nodes):
-                # For atlas drops where the HDA failed to install, the
-                # source is a placeholder grid — scatter chain still builds
-                # (variant=0 fallback) but warn the user that the proper
-                # leaf-card splitter wasn't available.
-                if (is_atlas
-                        and not file_node.type().name().startswith('soul_atlas_splitter')):
-                    self._note('{}: SOUL_Atlas_Splitter HDA not installed — instances copy '
-                               'the whole atlas sheet'.format(entry.name))
                 out_main = new_nodes[-1]   # OUT_<safe_name> from _build_model_sop_chain
                 self._build_instance_chain(parent, chain_root, out_main,
                                            entry.asset_type, all_new_sops,
@@ -10057,8 +10017,8 @@ class AssetLoader:
             return None, new_nodes
 
         # xform — default 0.01 (cm → m); user-configurable per format.
-        # Skipped for atlas: the SOUL_Atlas_Splitter HDA (or grid fallback)
-        # already emits geometry at metres, so the xform would be a no-op.
+        # Skipped for atlas: the 1m grid carrier already emits geometry at metres,
+        # so the xform would be a no-op.
         if entry.asset_type != 'atlas':
             xform = parent.createNode('xform', 'xform')
             xform.setInput(0, current)

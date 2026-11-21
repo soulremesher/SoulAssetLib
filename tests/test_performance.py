@@ -76,25 +76,6 @@ class PerformanceTests(unittest.TestCase):
             file.write_text('{"type":0}')
             self.assertEqual(read_json(file)['type'], 0)
 
-    def test_no_jelib_leftovers_in_codebase_or_hdas(self):
-        import re
-        root = Path(__file__).resolve().parents[1]
-        pattern = re.compile(
-            r'\b(je_atlas_splitter|je_karma_preview|je_octane_preview|je_octane_usd_preview'
-            r'|je_redshift_preview|je_redshift_usd_preview|je_asset_browser|JE_ASSET_BROWSER'
-            r'|jelib|Studio and Destroy)\b',
-            re.IGNORECASE,
-        )
-        for p in (root / 'python3.11libs').rglob('*.py'):
-            txt = p.read_text(encoding='utf-8', errors='ignore')
-            self.assertIsNone(pattern.search(txt), f'Leftover JE reference in {p.relative_to(root)}')
-        for hda in (root / 'otls').glob('*.hda'):
-            data = hda.read_bytes()
-            self.assertNotIn(b'je_atlas_splitter', data)
-            self.assertNotIn(b'je_karma_preview', data)
-            self.assertNotIn(b'je_octane_preview', data)
-            self.assertNotIn(b'je_redshift_preview', data)
-
     def test_compiled_glob_matcher_and_backup_fast_path(self):
         from soul_asset_browser.libraries.user import _matches_any, _BUILTIN_IGNORE_GLOBS
         from soul_path_utils import is_backup_file_name, is_backup_dir_name

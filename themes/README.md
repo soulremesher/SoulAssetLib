@@ -1,4 +1,4 @@
-# JEAssetBrowser Themes
+# SoulAssetBrowser Themes
 
 Themes change how the panel looks. They live in this folder, are picked from the **Preferences → Appearance** dropdown, and apply live (no panel reopen needed).
 
@@ -152,7 +152,7 @@ The bundled `minimal` skin demonstrates the full vocabulary — buttons, combos,
 - **Painter widgets bypass QSS.** Asset-grid badges, favorite stars, drop-indicator pen, dropdown chevron, renderer-icon fallback are drawn via Python `QPainter` code that doesn't read stylesheets. Their colours come from `theme.json` only. Use the painter tokens above to recolour them.
 - **Minimal assets only.** A bundle is `theme.qss` + `theme.json` plus any small SVGs the qss references via `url("{{bundle_dir}}/…")` — `minimal` ships `down_arrow.svg` / `up_arrow.svg` for the combo and spin-box step arrows (Qt drops native sub-control arrows once the box is styled, so they must be supplied). Full image-based skinning (Winamp-classic style) is not the intent; keep assets to tiny mono SVGs and let CSS shapes (gradients, borders, sub-controls) do the rest.
 - **Houdini qss specificity.** Panel-root `setStyleSheet` overrides Houdini's qss for descendants of the panel. Some compound widgets (e.g. native combo arrows on Windows) may render with platform-native code that QSS can't fully reach — rare, but worth knowing.
-- **Multi-panel tabs share painter tokens.** If two JEAssetBrowser panels are open and you switch theme in one, painter widgets in both update (singleton mutation), but only the picker's panel re-applies its panel-root QSS. The other panel keeps stale chrome until it's interacted with or reopened.
+- **Multi-panel tabs share painter tokens.** If two SoulAssetBrowser panels are open and you switch theme in one, painter widgets in both update (singleton mutation), but only the picker's panel re-applies its panel-root QSS. The other panel keeps stale chrome until it's interacted with or reopened.
 
 ## Authoring a theme — quick start
 

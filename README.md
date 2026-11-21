@@ -124,7 +124,7 @@ Registered via [`MainMenuCommon.xml`](MainMenuCommon.xml), [`OPmenu.xml`](OPmenu
 - **SoulAssetLib → Project Variables & File Link Manager...**: Manage per-library Houdini environment variables and inspect/remap file links (`soul_tools/project_vars_ui.py`).
 - **SoulAssetLib → Relink Files / Collect Files**: Repath broken external dependencies or collect scene assets into portable project structures (`soul_pipeline/dialog.py`).
 - **File → Save Incremental [Soul]**: Versioned `.hip` saving helper (`soul_tools/save_incremental.py`).
-- **Included HDAs**: [`otls/SOUL_Karma_Preview.hda`](otls/SOUL_Karma_Preview.hda) and [`otls/SOUL_Atlas_Splitter.hda`](otls/SOUL_Atlas_Splitter.hda).
+- **Included HDAs**: [`otls/SOUL_Karma_Preview.hda`](otls/SOUL_Karma_Preview.hda).
 
 ---
 
@@ -140,7 +140,7 @@ SoulAssetLib/
 ├── MaterialCatalogSourceMenu.xml    # Solaris material catalog integration
 ├── user_libraries.template.json     # Clean template for user library definitions
 ├── docs/                            # POLYHAVEN.md and TESTING.md
-├── otls/                            # SOUL_Karma_Preview.hda, SOUL_Atlas_Splitter.hda
+├── otls/                            # SOUL_Karma_Preview.hda
 ├── presets/                         # ShaderMix shader & edge-wear presets
 ├── python_panels/                   # SoulAssetBrowser.pypanel definition
 ├── scripts/                         # Houdini startup script (456.py)
