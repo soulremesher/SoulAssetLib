@@ -2144,7 +2144,7 @@ def model_bake_plan(entry: AssetEntry):
     """(src_abs, lods, gltf_lod) for a model bake — the same LOD rules as
     _load_model_lop: the High/source mesh joins only when picked, and a picked
     LOD collapses the bake to that single file."""
-    from .libraries.quixel import HIGH_LOD
+    HIGH_LOD = 99
     src_abs = entry.metadata.get('file', '')
     selected = entry.metadata.get('selected_lod')
     lods = [d for d in entry.metadata.get('lods', []) if 'fbx' in d
@@ -9076,10 +9076,10 @@ class AssetLoader:
         renderer_name = self._lop_material_renderer(renderer_name)
 
         lods = entry.metadata.get('lods', [])
-        # The High/source mesh (Quixel HIGH_LOD sentinel) joins a bake only when
+        # The High/source mesh (HIGH_LOD sentinel) joins a bake only when
         # deliberately picked — never as an extra variant in the all-LODs bake.
         _sel_pre = entry.metadata.get('selected_lod')
-        from .libraries.quixel import HIGH_LOD
+        HIGH_LOD = 99
         lods = [d for d in lods if d.get('lod', 0) != HIGH_LOD or d.get('lod') == _sel_pre]
         lods_abs = lods  # keep absolute paths for cache_path_for
         if lods and not use_absolute:

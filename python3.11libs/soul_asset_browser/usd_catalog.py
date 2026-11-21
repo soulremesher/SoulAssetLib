@@ -214,119 +214,12 @@ def _library_name(entry) -> str:
     return getattr(getattr(entry, 'library', None), 'name', '')
 
 
-def _cap_module():
-    """`monetization`, or None in a build that ships without it — beta zips strip the module."""
-    try:
-        from . import monetization
-        return monetization
-    except ImportError:
-        return None
-
-
-def _asset_key(entry) -> tuple:
-    """One asset, wherever it is configured: an enabled library and a machine-disabled one
-    pointing at the same root hold the same assets, and each asset counts once."""
-    return (os.path.normcase(os.path.normpath(entry.folder_path)), entry.name, entry.asset_type)
-
-
-def _cap_order(entries: List[AssetEntry]) -> List[AssetEntry]:
-    """The order the Free cap assigns positions in: *entries*, with each machine-disabled
-    configured library's own cached entries spliced back in where that library sits in the
-    configuration — so switching a library off cannot promote the assets behind it into the
-    usable range. A disabled library is read from its scan cache, never rescanned and never
-    displayed, and an asset an enabled library already shows keeps that one position, the way
-    the retired native catalog deduplicated shared assets. Returns *entries* itself when the
-    cap is off or nothing is disabled."""
-    cap = _cap_module()
-    if cap is None or not cap.cap_active():
-        return entries
-    from . import machine_config
-    saved = _saved_config()
-    cfg = machine_config.load()
-    disabled = set(machine_config.disabled_names(cfg))
-    libs = saved.get('libraries', [])
-    position = {lib.get('name', ''): index for index, lib in enumerate(libs)}
-    held = sorted(((lib.get('name', ''), _library_entries(lib, cfg, saved, indexed_fallback=True))
-                   for lib in libs if lib.get('name', '') in disabled),
-                  key=lambda item: position[item[0]])
-    if not held:
-        return entries
-    seen = {_asset_key(entry) for entry in entries}
-    ordered: List[AssetEntry] = []
-    for entry in entries:
-        here = position.get(_library_name(entry), -1)
-        while held and position[held[0][0]] < here:
-            ordered.extend(_unshared(held.pop(0)[1], seen))   # a disabled library takes its positions back here
-        ordered.append(entry)
-    for _name, reserved in held:          # a disabled library behind every visible one
-        ordered.extend(_unshared(reserved, seen))
-    return ordered
-
-
-def _unshared(reserved, seen) -> list:
-    """Reserved entries holding an asset no counted library already holds."""
-    out = []
-    for entry in reserved:
-        key = _asset_key(entry)
-        if key not in seen:
-            seen.add(key)
-            out.append(entry)
-    return out
-
-
-def mark_cap_locked(entries: List[AssetEntry], is_countable) -> int:
-    """Flag the Free cap on *entries* — the list the browser shows. Positions cover every
-    configured library in configured order, machine-disabled libraries included, so switching
-    one off cannot promote the assets behind it into the usable range. No entry is removed.
-    Returns how many entries of *entries* the cap leaves locked."""
-    cap = _cap_module()
-    if cap is None:
-        return 0
-    cap.mark_locked(_cap_order(entries), is_countable)
-    return sum(1 for e in entries if e.locked)
-
-
-def cap_count(entries: List[AssetEntry], is_countable) -> int:
-    """Positions the cap counts over the whole configuration, disabled libraries included —
-    what a capacity check (``monetization.can_add``) compares against, not the count of the
-    libraries the browser happens to be showing."""
-    ordered = _cap_order(entries)
-    count = sum(1 for entry in ordered if is_countable(entry))
-    cap = _cap_module()
-    if cap is None or not cap.cap_active():
-        return count
-    counted_paths = set().union(*(_metadata_paths(entry) for entry in ordered if is_countable(entry)))
-    libraries = {(lib.get('name', ''), _path_key(_expand_root(lib.get('path', ''))))
-                 for lib in _saved_config().get('libraries', [])}
-    saved = _cap_saves.get(_path_key(_package_root()), {})
-    for path, (name, root, writing) in list(saved.items()):
-        if (name and (name, root) not in libraries) or (not writing and not os.path.isfile(path)):
-            saved.pop(path, None)
-        elif path not in counted_paths:
-            count += 1
-    return count
-
-
 def _path_key(path: str) -> str:
     if path.startswith('\\\\?\\UNC\\'):
         path = '\\\\' + path[8:]
     elif path.startswith('\\\\?\\'):
         path = path[4:]
     return os.path.normcase(os.path.abspath(os.path.normpath(path))) if path else ''
-
-
-def _metadata_paths(entry) -> set:
-    def paths(value):
-        if isinstance(value, str):
-            if os.path.isabs(value):
-                yield _path_key(value)
-        elif isinstance(value, dict):
-            for child in value.values():
-                yield from paths(child)
-        elif isinstance(value, (list, tuple)):
-            for child in value:
-                yield from paths(child)
-    return set(paths(getattr(entry, 'metadata', None) or {}))
 
 
 def reserve_cap_saves(paths, entries, is_countable) -> bool:
@@ -401,105 +294,6 @@ def move_cap_saves(source: str, destination: str) -> None:
         pending[target] = (name, root, writing)
 
 
-def cap_import_entries(entries, catalog_entries):
-    cap = _cap_module()
-    if not entries or cap is None or not cap.cap_active():
-        return entries
-    from .asset_tree import is_countable_entry
-    from .asset_loader import candidate_cache_roots
-    from .libraries.base import swap_root
-    from .fs_utils import safe_stem
-    from . import usd_baker
-    from soul_path_utils import path_under
-    ordered = _cap_order(catalog_entries)
-    cap.mark_locked(ordered, is_countable_entry)
-    remote_roots = {_path_key(_expand_root(getattr(entry.library, 'remote_root', '')))
-                    for entry in ordered if getattr(entry, 'library', None) is not None}
-    remote_roots.discard('')
-
-    resolved = {}
-
-    def resolve(path, links=0):
-        if path in resolved:
-            return resolved[path]
-        if any(path_under(path, root) for root in remote_roots) or path.startswith('\\\\'):
-            return path, True
-        parent = os.path.dirname(path)
-        if parent == path or links >= 40:
-            return path, True
-        base, exists = resolve(parent, links)
-        target = _path_key(os.path.join(base, os.path.basename(path)))
-        if not exists or any(path_under(target, root) for root in remote_roots) or target.startswith('\\\\'):
-            result = (target, exists)
-        else:
-            try:
-                info = os.lstat(target)
-                if (stat.S_ISLNK(info.st_mode)
-                        or getattr(info, 'st_reparse_tag', 0) == getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', -1)):
-                    link = os.readlink(target)
-                    result = resolve(_path_key(os.path.join(base, link)), links + 1)
-                else:
-                    result = (target, True)
-            except OSError:
-                result = (target, False)
-        resolved[path] = result
-        return result
-
-    def canonical(path):
-        return resolve(path)[0]
-
-    allowed, denied, allowed_folders, denied_folders, legacy_denied = set(), set(), set(), set(), set()
-    for entry in ordered:
-        if not is_countable_entry(entry):
-            continue
-        paths = _metadata_paths(entry)
-        folders = set()
-        legacy_folders = set()
-        metadata = entry.metadata or {}
-        if entry.asset_type in ('model', 'plant', 'atlas'):
-            sources = [metadata.get('file', '')] + [lod.get('fbx', '') for lod in (metadata.get('lods') or [])]
-            for source in sources:
-                if not source:
-                    continue
-                legacy_stem = re.sub(r'[^A-Za-z0-9_]', '_', os.path.splitext(os.path.basename(source))[0])
-                stems = {safe_stem(source)}
-                if len(metadata.get('lods') or []) > 1:
-                    stems.add(safe_stem(source, strip_lod=True))
-                for root in candidate_cache_roots(os.path.dirname(source), False):
-                    folders.update(_path_key(os.path.join(root, 'usd', stem)) for stem in stems)
-                    if legacy_stem not in stems:
-                        legacy_folders.add(_path_key(os.path.join(root, 'usd', legacy_stem)))
-            if metadata.get('vars'):
-                for root in candidate_cache_roots(entry.folder_path, False):
-                    folders.add(_path_key(usd_baker.cache_dir_for_vars(entry.folder_path, entry.name, cache_root=root)))
-        elif entry.asset_type == 'material':
-            identity = usd_baker.material_identity(_library_name(entry), entry.folder_path)
-            for root in candidate_cache_roots(entry.folder_path, False):
-                paths.update(_path_key(path) for path in usd_baker.material_cache_candidates(root, entry.name, identity))
-        provider = getattr(entry, 'library', None)
-        remote = getattr(provider, 'remote_root', '') if provider is not None else ''
-        if remote:
-            remote = _expand_root(remote)
-            paths.update(_path_key(swap_root(path, provider.root, remote)) for path in tuple(paths))
-            folders.update(_path_key(swap_root(path, provider.root, remote)) for path in tuple(folders))
-            legacy_folders.update(_path_key(swap_root(path, provider.root, remote)) for path in tuple(legacy_folders))
-        (denied if entry.locked else allowed).update(canonical(path) for path in paths)
-        (denied_folders if entry.locked else allowed_folders).update(canonical(path) for path in folders)
-        if entry.locked:
-            legacy_denied.update(canonical(path) for path in legacy_folders)
-    blocked = denied - allowed
-    permitted = []
-    for entry in entries:
-        paths = {canonical(path) for path in _metadata_paths(entry)}
-        cache_denied = any(path_under(path, folder) for path in paths for folder in denied_folders)
-        cache_allowed = any(path_under(path, folder) for path in paths for folder in allowed_folders)
-        if not cache_denied and not cache_allowed:
-            cache_denied = any(path_under(path, folder) for path in paths for folder in legacy_denied)
-        if not getattr(entry, 'locked', False) and not paths & blocked and not cache_denied:
-            permitted.append(entry)
-    return permitted
-
-
 _disk_entries_cache: tuple = ()
 
 
@@ -527,13 +321,8 @@ def _scan_entries_from_disk() -> List[AssetEntry]:
     out: List[AssetEntry] = []
     for lib in saved.get('libraries', []):
         if lib.get('name', '') in disabled:
-            continue                  # hidden from the browser — its cap positions come from mark_cap_locked
+            continue
         out.extend(_library_entries(lib, cfg, saved))
-    try:
-        from .asset_tree import is_countable_entry
-        mark_cap_locked(out, is_countable_entry)   # `locked` is not serialized — re-derive the free-tier cap
-    except ImportError:
-        pass
     _disk_entries_cache = (cache_key, out)
     return out
 

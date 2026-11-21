@@ -78,10 +78,6 @@ from . import hdri_preview
 from . import debug_log
 from . import machine_config
 from . import usd_catalog
-try:
-    from . import monetization
-except ImportError:
-    monetization = None  # beta zips strip the module — every consumer must tolerate None
 from .scan_cache import (begin_scan_cache_generation,
                          invalidate_scan_cache_generation,
                          load_scan_cache, save_scan_cache)
@@ -2078,18 +2074,9 @@ class AssetBrowserPanel(QWidget):
             'soul_asset_browser.libraries.base',
             'soul_asset_browser.libraries.obj_mtl',
             'soul_asset_browser.libraries.user',
-            'soul_asset_browser.libraries.gsg',
-            'soul_asset_browser.libraries.quixel',
-            'soul_asset_browser.libraries.fab',
             # readers before the package __init__ (REGISTRY) and generic — else a
             # dev reload runs stale scan code
-            'soul_asset_browser.libraries.readers.gsg',
-            'soul_asset_browser.libraries.readers.quixel',
-            'soul_asset_browser.libraries.readers.fab',
-            'soul_asset_browser.libraries.readers.kb3d',
-            'soul_asset_browser.libraries.readers.kb3d_cargo',
-            'soul_asset_browser.libraries.readers.kb3d_cargo_houdini',
-            'soul_asset_browser.libraries.readers.kb3d_cargo_bridge',
+            'soul_asset_browser.libraries.readers.polyhaven',
             'soul_asset_browser.libraries.readers',
             'soul_asset_browser.libraries.generic',
             # ogl_utils/hou_context before the renderers and usd_baker — those
@@ -2558,9 +2545,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         if not getattr(self, '_initial_layout_done', False):
             self._initial_layout_done = True
             QTimer.singleShot(0, self._apply_initial_splitter_sizes)
-            if self._first_run or machine_config._env_truthy('SOULASSETLIB_FORCE_FIRST_RUN'):
-                QTimer.singleShot(0, self._show_welcome)
-            elif self._should_prompt_ondemand():
+            if self._should_prompt_ondemand():
                 QTimer.singleShot(0, self._prompt_ondemand_optin)
         elif getattr(self, '_splitter_fit_provisional', False):
             # Reopened still compressed; the provisional gate (cleared by a manual drag) keeps this off a user-set layout.
@@ -3421,7 +3406,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._grid.cache_clear_requested.connect(self._on_cache_clear_requested)
         self._grid.cache_hydrate_requested.connect(self._on_cache_hydrate_requested)
         self._grid.usd_cache_deleted.connect(self._preview.refresh_cache_state)
-        self._grid.unlock_requested.connect(self._show_cap_blocked_message)
         self._grid.request_thumbnail_cache.connect(self._on_request_thumb_cache)
         self._grid._list.asset_move_requested.connect(self._on_asset_move_requested)
         self._grid.folder_navigate_requested.connect(self._on_folder_navigate_requested)
@@ -3583,9 +3567,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
 
         self._insp_readonly_chk = _check_row(
             insp_inner, 'Read-Only Library',
-            'Treat this library as managed by an external tool.\n'
-            'Disables folder drag-move, new folder, delete, and drops.\n'
-            'Auto-set for Greyscalegorilla / Quixel / Fab on first run.')
+            'Treat this library as managed externally or read-only.\n'
+            'Disables folder drag-move, new folder, delete, and drops.')
 
         self._insp_enabled_chk = _check_row(
             insp_inner, 'Enabled on This Machine',
@@ -3881,18 +3864,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._lib_table.blockSignals(_was_blocked)
 
     def _cloud_provider_roots(self):
-        """Detected cloud-sync folder roots (normcased), cached once. Used to
-        de-alarm a library that lives in a paused/offline cloud folder."""
-        roots = getattr(self, '_cloud_roots_cache', None)
-        if roots is None:
-            try:
-                from . import first_run
-                roots = [os.path.normcase(os.path.normpath(p))
-                         for _, p in first_run.detect_providers()]
-            except Exception:
-                roots = []
-            self._cloud_roots_cache = roots
-        return roots
+        return []
 
     def _is_under_cloud_root(self, path: str) -> bool:
         if not path:
@@ -5169,63 +5141,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         self._load_libraries()
         self._push_lib_config_undo(libs_before, favs_before, 'Add library')
         self._lib_table.setCurrentCell(self._lib_table.rowCount() - 1, 0)
-
-    def _show_welcome(self):
-        """Open (or re-focus) the non-modal first-run welcome dialog."""
-        from . import first_run
-        existing = getattr(self, '_welcome', None)
-        if existing is not None:
-            try:
-                existing.raise_()
-                existing.activateWindow()
-                return
-            except RuntimeError:
-                pass
-        from .asset_root import preferred_variable, resolved_root
-        base = resolved_root(preferred_variable())
-        self._welcome = first_run.WelcomeDialog(
-            self._apply_first_run, existing_base=base, first_run=self._first_run,
-            existing_roots=[self._expand_path(e.get('path', ''))
-                            for e in self._user_libs])
-        self._welcome.show()
-        self._welcome.raise_()
-        self._welcome.activateWindow()
-
-    def _apply_first_run(self, base, remote, selections, variable=None):
-        """Add paths first; library variables are an explicit later choice."""
-        base = os.path.normpath(self._expand_path(base))
-        remote = os.path.normpath(self._expand_path(remote)) if remote else ''
-        if remote and cache_roots_conflict(base, remote):
-            return False
-        before = [dict(e) for e in self._user_libs]
-        favs = set(self._favorites)
-        existing = [os.path.normcase(os.path.normpath(self._expand_path(e.get('path', '')))) for e in before]
-        if remote:
-            cfg = machine_config.load()
-            cfg['SOULASSETLIB_ONDEMAND_CACHE'] = '1'
-            if not machine_config.save(cfg):
-                return False
-            machine_config.set_option('SOULASSETLIB_ONDEMAND_CACHE', '1')
-        for selection in selections:
-            source = os.path.normpath(selection.get('path', ''))
-            local = os.path.join(base, os.path.relpath(source, remote)) if remote else source
-            if any(_paths_overlap(os.path.normcase(local), other) for other in existing):
-                continue
-            entry = {'name': self._unique_lib_name(os.path.basename(source) or source),
-                     'path': local.replace('\\', '/'), 'notes': '',
-                     'use_relative_paths': False, 'read_only': bool(selection.get('read_only', False))}
-            if remote:
-                entry.update(synced_cache_mode=True, remote_root=source.replace('\\', '/'))
-            self._user_libs.append(entry)
-            existing.append(os.path.normcase(local))
-        self._first_run = False
-        self._save_user_libs_config()
-        self._refresh_lib_table()
-        self._clean_preview_hdas()
-        self._load_libraries()
-        if self._user_libs != before:
-            self._push_lib_config_undo(before, favs, 'First-run setup')
-        return True
 
     def _on_asset_root_changed(self, variable, rename=False):
         return  # Legacy callback; library settings own variable configuration.
@@ -7437,12 +7352,12 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             moved_count = len(moved)
             if moved_count:
                 msg = ('Moved {} item{}. Skipped {} item{} from a read-only '
-                       'library (GSG/Quixel): {}{}').format(
+                       'library: {}{}').format(
                     moved_count, '' if moved_count == 1 else 's',
                     n, '' if n == 1 else 's', preview, tail)
             else:
-                msg = ('Skipped {} item{} from a read-only library '
-                       '(GSG/Quixel): {}{}').format(
+                msg = ('Skipped {} item{} from a read-only library: '
+                       '{}{}').format(
                     n, '' if n == 1 else 's', preview, tail)
             hou.ui.displayMessage(msg, severity=hou.severityType.Message)
 
@@ -8053,26 +7968,15 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         included, so a save cannot slip in behind a library this machine has switched off."""
         return usd_catalog.cap_count(self._all_entries, is_countable_entry)
 
-    def _cap_blocks_save(self, n_new: int = 1) -> bool:
-        """No quota scan is needed when saving into an unrestricted library."""
-        return False
-
     def _reserve_cap_saves(self, paths) -> bool:
         reason = usd_catalog.reserve_cap_saves_result(paths, self._all_entries, is_countable_entry)
         if not reason:
             return True
-        if reason == 'limit':
-            self._show_cap_blocked_message()
-        else:
-            import hou
-            message = ('A save to this file is already in progress.' if reason == 'pending'
-                       else 'This folder is not in an enabled, writable library. Choose another folder.')
-            hou.ui.displayMessage(message, severity=hou.severityType.Warning, title='SoulAssetLib')
+        import hou
+        message = ('A save to this file is already in progress.' if reason == 'pending'
+                   else 'This folder is not in an enabled, writable library. Choose another folder.')
+        hou.ui.displayMessage(message, severity=hou.severityType.Warning, title='SoulAssetLib')
         return False
-
-    def _show_cap_blocked_message(self):
-        # Compatibility for older callbacks; this edition has no cap prompt.
-        return
 
     def _show_project_vars(self, tab_index: int = 0):
         try:
@@ -8223,9 +8127,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             return
         path = os.path.join(target_folder, name + '.json')
         is_update = os.path.exists(path)
-        if not is_update and self._cap_blocks_save():
-            self._show_cap_blocked_message()
-            return
         if not self._confirm_overwrite(path) or not self._reserve_cap_saves([path]):
             return
         try:
@@ -8301,9 +8202,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
 
         path = os.path.join(target_folder, name + '.json')
         is_update = os.path.exists(path)
-        if not is_update and self._cap_blocks_save():
-            self._show_cap_blocked_message()
-            return None
         if not self._reserve_cap_saves([path]):
             return None
         try:
@@ -8553,13 +8451,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                 return
             names = [n.name() for n in nodes]
 
-        # Cap-guard only NET-NEW files — overwriting an existing asset at cap must stay allowed.
-        n_new = sum(1 for name in names
-                    if not os.path.exists(os.path.join(target_folder, name + '.json')))
-        if self._cap_blocks_save(n_new):
-            self._show_cap_blocked_message()
-            return
-
         failed = []
         for node, name in zip(nodes, names):
             try:
@@ -8598,9 +8489,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         if btn != 0 or not name.strip():
             return
         save_path = os.path.join(target_folder, name.strip() + '.ase')
-        if not os.path.exists(save_path) and self._cap_blocks_save():
-            self._show_cap_blocked_message()
-            return
         if not self._confirm_overwrite(save_path):
             return
         if not self._reserve_cap_saves([save_path]):
@@ -8639,9 +8527,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         if btn != 0 or not name.strip():
             return
         save_path = os.path.join(target_folder, name.strip() + '.json')
-        if not os.path.exists(save_path) and self._cap_blocks_save():
-            self._show_cap_blocked_message()
-            return
         if not self._confirm_overwrite(save_path):
             return
         if not self._reserve_cap_saves([save_path]):
@@ -8803,12 +8688,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
 
     @staticmethod
     def _migrate_lib_entry(lib):
-        """Typeless migration: derive read_only from the legacy `type` field
-        (gsg/quixel/fab were the read-only vendors; user/atlas become writable)
-        and drop `type`. Idempotent — a config already carrying read_only just
-        loses any stale type field."""
+        """Ensure read_only exists and drop any stale legacy type field."""
         if 'read_only' not in lib:
-            lib['read_only'] = (lib.get('type') or 'user').lower() in ('gsg', 'quixel', 'fab')
+            lib['read_only'] = False
         lib.pop('type', None)
         return lib
 
@@ -8816,9 +8698,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         """Load named preferences while preserving legacy config recovery."""
         cfg = {key: deepcopy(default) for _, key, default in _PREFERENCE_BINDINGS}
         self._config_read_failed = False
-        # Fresh machine: seed user_libraries.json from the committed clean-slate
-        # template (copy-if-absent only — never overwrites an existing config).
-        # The first-run welcome is the sole populator.
         if not os.path.isfile(_USER_LIBS_FILE) and os.path.isfile(_USER_LIBS_TEMPLATE):
             try:
                 shutil.copy2(_USER_LIBS_TEMPLATE, _USER_LIBS_FILE)
@@ -8833,17 +8712,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                     data = {'libraries': data}
                 cfg['show_asset_counter'] = bool(data.get('show_asset_counter', cfg['show_asset_counter']))
                 libs = list(data.get('libraries', cfg['libraries']))
-
-                # --- migrate old top-level keys ---
-                existing_paths = {e.get('path', '') for e in libs}
-                gsg_root = data.get('gsg_root', '')
-                if gsg_root and gsg_root not in existing_paths:
-                    libs.insert(0, {'read_only': True, 'name': 'Greyscalegorilla',
-                                    'path': gsg_root, 'notes': ''})
-                quixel_root = data.get('quixel_root', '')
-                if quixel_root and quixel_root not in existing_paths:
-                    libs.insert(0, {'read_only': True, 'name': 'Quixel Bridge',
-                                    'path': quixel_root, 'notes': ''})
                 for lib in libs:
                     self._migrate_lib_entry(lib)
 
@@ -8875,8 +8743,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             # Every unreadable shape, not just bad JSON: silent defaults here are written over the user's file on the next save.
             with contextlib.suppress(Exception):
                 shutil.copy2(_USER_LIBS_FILE, _USER_LIBS_FILE + '.bak')
-            # Reset the corrupt config to the clean-slate template and re-run
-            # setup so the user can re-point SoulAssetLib at their assets.
             try:
                 if os.path.isfile(_USER_LIBS_TEMPLATE):
                     shutil.copy2(_USER_LIBS_TEMPLATE, _USER_LIBS_FILE)
@@ -8886,12 +8752,10 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
             try:
                 import hou
                 hou.ui.displayMessage(
-                    'user_libraries.json could not be read — a backup was saved as .bak and the config was reset. Re-run setup to point SoulAssetLib at your assets.',
+                    'user_libraries.json could not be read — a backup was saved as .bak and the config was reset. Add your library folders in the Libraries tab.',
                     severity=hou.severityType.Warning)
             except Exception:
                 pass
-        # No config and no template (e.g. an incomplete export): clean slate —
-        # the first-run welcome populates the libraries.
         return cfg
 
     def _init_preferences(self, cfg):
@@ -11639,11 +11503,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
                 entry._session_display = True
                 entry._session_preview_deferred = True
 
-        # Locked entries stay IN the list — the cap is a display/action rule, not a data one,
-        # so every consumer below still sees the whole library. Positions come from the whole
-        # configuration, so a library switched off on this machine still holds its own.
-        self._cap_locked_count = (usd_catalog.mark_cap_locked(all_entries, is_countable_entry)
-                                  if monetization is not None else 0)
+        self._cap_locked_count = 0
         self._all_entries      = all_entries
         self._tag_counts_cache = None
         self._all_entries_flat = []       # built lazily on first Maps activation
@@ -13308,9 +13168,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         renderer = 'Karma'
         selected = self._grid.selected_entries()
         targets = selected if len(selected) > 1 else [entry]
-        targets = [t for t in targets if not getattr(t, 'locked', False)]
-        if not targets:                      # mixed selections still load what they can
-            self._show_cap_blocked_message()
+        if not targets:
             return
         if len(targets) == 1 and getattr(targets[0], 'asset_type', None) == 'sbsar':
             self._on_sbsar_edit_requested(targets[0])
@@ -13424,9 +13282,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         renderer = 'Karma'
         selected = self._grid.selected_entries()
         targets = selected if len(selected) > 1 else [entry]
-        targets = [t for t in targets if not getattr(t, 'locked', False)]
         if not targets:
-            self._show_cap_blocked_message()
             return
         # Shift snapshot before ensure_local — hydration can block long past key release.
         replace_sel = self._shift_held()
@@ -13480,10 +13336,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         entries = classify_external_files(paths, prefer_16bit=self._prefer_16bit,
                                           default_lod=self._default_lod,
                                           numbered_mode=self._numbered_files_default)
-        permitted = usd_catalog.cap_import_entries(entries, self._all_entries)
-        if len(permitted) != len(entries):
-            self._show_cap_blocked_message()
-        entries = permitted
         if entries:
             self._run_drop(entries, screen_pos)
 
@@ -13629,12 +13481,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, ProjectCollectionsMixin, 
         import hou
         from soul_pipeline.blend_ui import prepare_entries
         entries = prepare_entries(entries)
-        permitted = usd_catalog.cap_import_entries(entries, self._all_entries)
-        if len(permitted) != len(entries):
-            self._show_cap_blocked_message()
-        if not permitted:
+        if not entries:
             return
-        entries = permitted
         self._loader.set_drop_screen_pos(drop_pos, whole_object=whole_object,
                                          component_default=self._viewport_drop_component)
         self._loader.arm_usd_swap(entries)

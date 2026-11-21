@@ -21,8 +21,7 @@ from ..user import SUPPRESS_SUBTREE as SUPPRESS
 REGISTRY = []
 
 # Guarded imports — a missing/removed reader module is skipped, never fatal.
-for _modname in ('polyhaven', 'gsg', 'quixel', 'fab', 'kb3d', 'kb3d_cargo_houdini',
-                 'kb3d_cargo', 'kb3d_cargo_bridge'):
+for _modname in ('polyhaven',):
     try:
         _mod = __import__('soul_asset_browser.libraries.readers.' + _modname,
                           fromlist=[_modname])

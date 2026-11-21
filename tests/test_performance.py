@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'python3.11libs'))
 from soul_asset_browser.scan_session import scan_scope, read_json
-from soul_asset_browser.libraries.readers import kb3d_cargo, kb3d_cargo_bridge, kb3d_cargo_houdini
 from soul_asset_browser.renderers.base import MaterialBuilder
 
 
@@ -39,18 +38,6 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(scan(), 2)
             file.write_text('{"type":0}')
             self.assertEqual(scan(), 0)
-
-    def test_vendor_detection_does_not_stat_unrelated_texture_files(self):
-        for reader in (kb3d_cargo, kb3d_cargo_bridge, kb3d_cargo_houdini):
-            with patch('os.path.isdir', side_effect=AssertionError('Unnecessary directory probe')):
-                self.assertFalse(reader.sniff('unused', ['a.exr'] * 10000, []))
-
-    def test_cargo_version_layout_still_detected(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
-            root = Path(folder)
-            (root / 'version' / 'primaries').mkdir(parents=True)
-            (root / 'version' / 'geometries').mkdir()
-            self.assertTrue(kb3d_cargo.sniff(str(root), ['thumbnail.jpg'], ['version']))
 
     def test_hdri_update_suspension_restores_user_mode_on_failure(self):
         modes = []

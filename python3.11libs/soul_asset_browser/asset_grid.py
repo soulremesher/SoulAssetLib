@@ -2080,7 +2080,6 @@ class AssetGridWidget(QWidget):
     cache_clear_requested        = Signal(list)        # emits list[AssetEntry] whose locally cached (on-demand pulled) files should be deleted
     cache_hydrate_requested      = Signal(list)        # emits list[AssetEntry] to pull local (make available offline) — inverse of cache_clear_requested
     usd_cache_deleted            = Signal()            # emitted after 'Delete USD Cache' removes bake folders — inspector cache-status refresh hook
-    unlock_requested             = Signal()            # a locked (over free-tier-cap) card was activated — panel shows the upgrade prompt
     scan_cancel_requested        = Signal()            # Cancel clicked on the scanning overlay
     clear_search_requested       = Signal()
     convert_fbx_requested        = Signal(list)        # emits list[AssetEntry] to convert from FBX to USD
@@ -3086,9 +3085,6 @@ class AssetGridWidget(QWidget):
             return
         if entry.asset_type == 'folder' and entry.folder_path:
             self.folder_navigate_requested.emit(entry.folder_path)
-            return
-        if getattr(entry, 'locked', False):
-            self.unlock_requested.emit()
             return
         self.load_requested.emit(entry)
 

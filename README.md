@@ -30,8 +30,8 @@
 
 ## Key Features
 
-### Unified Multi-Library Asset Browser
-- **Direct Vendor & Local Catalogs**: Browse local project/user folders alongside Quixel Megascans, Fab, Greyscalegorilla, KitBash3D / Cargo, OBJ+MTL sets, and Poly Haven assets in one grid.
+### Multi-Library Asset Browser
+- **Local, Substance & Poly Haven Catalogs**: Browse local project/user folders, OBJ+MTL sets, Substance `.sbsar` archives, and Poly Haven assets in one unified grid.
 - **Poly Haven Direct Downloads**: Download HDRIs (`.exr`/`.hdr`), texture maps, and models directly into any selected writable library root without extra addon-forced asset/resolution nesting (see [docs/POLYHAVEN.md](docs/POLYHAVEN.md)).
 - **Persistent Asset Identity, Tagging & Project Collections**: SQLite-backed tag indexing (`asset_tags.sqlite3`), project-scoped collections, search/type/tag filters, and stable asset identity tracking across revisions.
 - **Live Filesystem Watching**: Debounced directory watchers keep asset trees and flat views synchronized in place without blocking the UI thread.
@@ -109,7 +109,7 @@ Copy [`SoulAssetLib.json`](SoulAssetLib.json) into `$HOUDINI_USER_PREF_DIR/packa
 
 | Category | Supported Formats & Integrations |
 | --- | --- |
-| **Libraries & Vendors** | Local/User folders, Poly Haven, Quixel Megascans, Fab, Greyscalegorilla, KitBash3D / Cargo, OBJ+MTL |
+| **Libraries & Sources** | Local/User folders, Poly Haven, Substance (`.sbsar`), OBJ+MTL |
 | **3D Geometry & Scenes** | `.usd`, `.usda`, `.usdc`, `.usdz`, `.bgeo`, `.bgeo.sc`, `.fbx`, `.obj`+`.mtl`, `.vdb`, `.blend` (via USD conversion) |
 | **Materials & Textures** | `.sbsar`, PBR texture sets, OpenPBR / Karma / MaterialX / Shader networks, `.exr`, `.hdr`, `.png`, `.jpg`, `.tif` |
 | **Houdini Native** | `.hda`, `.hdalc`, `.hdanc`, `.otl`, `.otllc`, `.otlnc`, Houdini Recipes, JSON node/network snapshots, `.ase` palettes |
