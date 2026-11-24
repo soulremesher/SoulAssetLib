@@ -14,11 +14,11 @@ from .libraries.base import AssetEntry
 from .libraries.user import (
     UserLibraryProvider, _is_texture_map, _exr_is_env,
     _classify_fbx_rig, _fbx_rig_markers, is_vdb, geo_ext_split,
-    _IMAGE_EXTS, _HDR_EXTS, _MODEL_EXTS,
+    _IMAGE_EXTS, _HDR_EXTS, _MODEL_EXTS, _FONT_EXTS,
 )
 
 _ENV_EXTS = {'.hdr', '.hdri'}
-RECOGNIZED_EXTS = _IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS
+RECOGNIZED_EXTS = _IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS | _FONT_EXTS
 
 
 def _is_recognized_file(path):
@@ -127,6 +127,7 @@ def classify_external_files(paths, prefer_16bit=False, default_lod='lod0',
                        and _is_texture_map(f, dirpath)]
         models = [f for f in files if _is_recognized_file(f) and
                   geo_ext_split(f)[1] in _MODEL_EXTS]
+        fonts = [f for f in files if geo_ext_split(f)[1] in _FONT_EXTS]
 
         grouped = set()
         mat_groups = {}
@@ -193,6 +194,8 @@ def classify_external_files(paths, prefer_16bit=False, default_lod='lod0',
             for f in env_images:
                 entries.append(_single_entry(f, 'hdri', lib))
         entries.extend(_model_entries(models, lib, default_lod))
+        for f in fonts:
+            entries.append(_single_entry(f, 'font', lib))
 
     return entries
 

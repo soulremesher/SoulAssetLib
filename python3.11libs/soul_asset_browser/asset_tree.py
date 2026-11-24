@@ -44,7 +44,7 @@ _ALIGN_L         = (Qt.AlignmentFlag.AlignLeft  | Qt.AlignmentFlag.AlignVCenter)
 _EVT_SHORTCUT_OVERRIDE = QEvent.Type.ShortcutOverride              if _PYSIDE6 else QEvent.ShortcutOverride
 _COL_NAME, _COL_COUNT = 0, 1
 
-_TYPE_ORDER  = ('material', 'pbr', 'sbsar', 'hdri', 'model', 'plant', 'atlas', 'texture', 'node_tree')
+_TYPE_ORDER  = ('material', 'pbr', 'sbsar', 'hdri', 'model', 'plant', 'atlas', 'texture', 'font', 'node_tree')
 _TYPE_LABELS = {
     'material':  'Materials',
     'pbr':       'PBR',
@@ -54,6 +54,7 @@ _TYPE_LABELS = {
     'plant':     'Plants',
     'atlas':     'Atlases',
     'texture':   'Textures',
+    'font':      'Fonts',
     'node_tree': 'Node Trees',
 }
 

@@ -795,6 +795,23 @@ class PreviewPanel(QWidget):
             self._refresh_settings_section_header()
             self._queue_rescale_thumbnail()
             return
+        if entry.asset_type == 'font':
+            self._sbsar_wrap.setVisible(False)
+            self._refresh_usd_section(entry)
+            self.refresh_sync_state(entry)
+            for w in (self._lod_combo, self._lop_import_combo,
+                      self._res_combo, self._uv_combo,
+                      self._instance_method_combo, self._palette_interp_combo,
+                      self._instances_check, self._single_usd_node_check, self._material_only_check,
+                      self._force_material_check,
+                      self._loop_check, self._pack_models_row):
+                w.setVisible(False)
+            self._versions_wrap.setVisible(False)
+            self._presets_wrap.setVisible(False)
+            self._maps_wrap.setVisible(False)
+            self._refresh_settings_section_header()
+            self._queue_rescale_thumbnail()
+            return
         if entry.asset_type == 'sbsar':
             self._refresh_usd_section(entry)
             self.refresh_sync_state(entry)
@@ -2242,7 +2259,7 @@ class PreviewPanel(QWidget):
             self._queue_rescale_thumbnail()
 
     def _refresh_presets_section(self, entry: Optional[AssetEntry]):
-        if entry is None or entry.asset_type in ('folder', 'palette', 'hdri', 'texture', 'pbr'):
+        if entry is None or entry.asset_type in ('folder', 'palette', 'hdri', 'texture', 'pbr', 'font'):
             self._presets_wrap.setVisible(False)
             return
         from .asset_loader import preset_key_path

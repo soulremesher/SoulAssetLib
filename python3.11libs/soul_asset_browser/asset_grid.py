@@ -289,6 +289,11 @@ _TYPE_LABELS = {
     'node_tree': 'NODE',
     'palette':   'PAL',
     'sbsar':     'SBSAR',
+    'font':      'FONT',
+}
+_FONT_EXT_LABELS: dict = {
+    '.ttf': 'TTF', '.otf': 'OTF', '.ttc': 'TTC',
+    '.pfb': 'PFB', '.pfa': 'PFA', '.woff': 'WOFF', '.woff2': 'WOFF2',
 }
 _GEO_EXT_LABELS: dict = {
     '.fbx': 'FBX', '.obj': 'OBJ', '.abc': 'ABC',
@@ -413,6 +418,9 @@ def _badge_label(entry) -> str:
         return geo if geo == 'VDB' else 'SEQ'   # a VDB sequence badges VDB; its frames show in the inspector
     if t == 'model':
         return _geo_label(entry)
+    if t == 'font':
+        ext = os.path.splitext(entry.metadata.get('file', '').lower())[1]
+        return _FONT_EXT_LABELS.get(ext, 'FONT')
     if t in ('hdri', 'texture', 'atlas'):
         ext = os.path.splitext(entry.metadata.get('file', '').lower())[1]
         if ext in _IMG_EXT_LABELS:

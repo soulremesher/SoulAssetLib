@@ -3883,10 +3883,83 @@ class AssetLoader:
                 return self._load_node_tree(entry)
             elif entry.asset_type == 'palette':
                 return self._load_palette(entry, renderer_name)
+            elif entry.asset_type == 'font':
+                return self._load_font(entry, use_absolute=use_absolute)
         finally:
             # Transient per-load flag — consume even on failure/early-return so a
             # stale stamp can't misroute later loads or serialize into the scan cache.
             entry.metadata.pop('_force_material', None)
+
+    def _load_font(self, entry: AssetEntry, use_absolute: bool = False):
+        """Drop a font file in OBJ or SOP context as a configured Font SOP, or
+        update an existing Font SOP when dropped directly onto it."""
+        import hou
+
+        raw_path = (entry.metadata or {}).get('file', '')
+        if not raw_path:
+            return None
+        font_path = raw_path if use_absolute else self._relativize(raw_path, allow_spaces=True)
+
+        hit = _network_node_at_cursor(_active_network_editor(), self._drop_net_pos)
+        if hit is None and self._drop_screen_pos is not None:
+            hit = _parm_drop_target_node(self._drop_screen_pos)
+
+        if hit is not None:
+            try:
+                if (hit.type().category() == hou.sopNodeTypeCategory()
+                        and hit.type().name() == 'font'):
+                    with hou.undos.group('SoulAssetLib: Update Font SOP'):
+                        parm = hit.parm('file')
+                        if parm is not None:
+                            parm.set(font_path)
+                    try:
+                        if hou.isUIAvailable():
+                            hou.ui.setStatusMessage(
+                                f'Updated font on {hit.name()} to "{entry.name}".',
+                                severity=hou.severityType.Message,
+                            )
+                    except Exception:
+                        pass
+                    return hit
+            except Exception:
+                pass
+
+        net = _network_editor_pwd()
+        if net is None or net.path() == '/':
+            net = hou.node('/obj')
+        if net is None:
+            return None
+
+        cat = net.childTypeCategory()
+        if cat == hou.sopNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load Font'):
+                before = set(net.children())
+                font_node = net.createNode('font', _safe_node_name(entry.name))
+                parm = font_node.parm('file')
+                if parm is not None:
+                    parm.set(font_path)
+                _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=font_node)
+                if not before:
+                    font_node.setDisplayFlag(True)
+                    font_node.setRenderFlag(True)
+                font_node.setSelected(True, clear_all_selected=True)
+            return font_node
+
+        if cat == hou.objNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load Font'):
+                geo = net.createNode('geo', _safe_node_name(entry.name))
+                _place_new_obj_node(net, geo, drop_pos=self._drop_net_pos)
+                font_node = geo.createNode('font', _safe_node_name(entry.name))
+                parm = font_node.parm('file')
+                if parm is not None:
+                    parm.set(font_path)
+                font_node.setDisplayFlag(True)
+                font_node.setRenderFlag(True)
+                geo.setSelected(True, clear_all_selected=True)
+            return font_node
+
+        self._note('Drop font assets in /obj or inside a Geometry (SOP) network.')
+        return None
 
     def load_material_only(self, entry: AssetEntry, renderer_name: str,
                            use_absolute: bool = False):

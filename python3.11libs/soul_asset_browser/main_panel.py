@@ -1059,6 +1059,7 @@ _FILTER_TYPES = (
     ('plant',     'Plant'),
     ('atlas',     'Atlas'),
     ('texture',   'Texture'),
+    ('font',      'Font'),
     ('node_tree', 'Node Tree'),
 )
 _FILTER_RENDERERS = ()

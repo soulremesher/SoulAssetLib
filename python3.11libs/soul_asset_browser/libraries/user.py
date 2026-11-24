@@ -31,7 +31,8 @@ _PALETTE_EXTS = {'.ase', '.gpl', '.aco', '.swatches'}
 _PALETTE_TXT_RE = re.compile(r'palette|colors|colours|swatch|swatches|pantone|hex', re.IGNORECASE)
 _HDA_EXTS = {'.hda', '.hdalc', '.hdanc', '.otl', '.otllc', '.otlnc'}
 _SBSAR_EXTS = {'.sbsar'}
-_ALL_EXTS     = _IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS | _HDA_EXTS | _SBSAR_EXTS
+_FONT_EXTS  = {'.ttf', '.otf', '.ttc', '.pfb', '.pfa', '.woff', '.woff2'}
+_ALL_EXTS     = _IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS | _HDA_EXTS | _SBSAR_EXTS | _FONT_EXTS
 
 
 def geo_ext_split(fname: str):
@@ -788,6 +789,85 @@ def _palette_thumb_path(file_path: str) -> str:
     return os.path.join(cache_root, key + '_palette_grid.png')
 
 
+def _font_thumb_path(file_path: str) -> str:
+    """Return a cache path for a font specimen PNG, or '' if cache root is unset."""
+    from ..machine_config import thumbnail_root
+    cache_root = thumbnail_root()
+    if not cache_root:
+        return ''
+    key = hashlib.md5(file_path.encode('utf-8')).hexdigest()
+    return os.path.join(cache_root, key + '_font_preview.png')
+
+
+def _generate_font_thumb(file_path: str, thumb_path: str, size: int = 256) -> bool:
+    """Render a high-contrast font specimen PNG ('Aa' + sample) using Qt's font loader."""
+    try:
+        try:
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtGui import QImage, QPainter, QColor, QFont, QFontDatabase
+            from PySide6.QtCore import Qt, QRect
+            _fmt = QImage.Format.Format_RGBA8888
+            _aa = QPainter.RenderHint.Antialiasing
+            _ta = QPainter.RenderHint.TextAntialiasing
+            _align_c = Qt.AlignmentFlag.AlignCenter
+        except ImportError:
+            from PySide2.QtWidgets import QApplication
+            from PySide2.QtGui import QImage, QPainter, QColor, QFont, QFontDatabase
+            from PySide2.QtCore import Qt, QRect
+            _fmt = QImage.Format_RGBA8888
+            _aa = QPainter.Antialiasing
+            _ta = QPainter.TextAntialiasing
+            _align_c = Qt.AlignCenter
+    except Exception:
+        return False
+
+    if QApplication.instance() is None:
+        return False
+    font_id = -1
+    try:
+        font_id = QFontDatabase.addApplicationFont(file_path)
+        if font_id < 0:
+            return False
+        families = QFontDatabase.applicationFontFamilies(font_id)
+        if not families:
+            return False
+        family = families[0]
+
+        img = QImage(size, size, _fmt)
+        img.fill(QColor('#1e2026'))
+        painter = QPainter(img)
+        painter.setRenderHint(_aa, True)
+        painter.setRenderHint(_ta, True)
+
+        # Primary "Aa" specimen
+        f_main = QFont(family)
+        f_main.setPixelSize(int(size * 0.42))
+        painter.setFont(f_main)
+        painter.setPen(QColor('#f2f4f8'))
+        painter.drawText(QRect(12, int(size * 0.10), size - 24, int(size * 0.50)), _align_c, 'Aa')
+
+        # Secondary specimen line
+        f_sub = QFont(family)
+        f_sub.setPixelSize(int(size * 0.11))
+        painter.setFont(f_sub)
+        painter.setPen(QColor('#b0b6c4'))
+        painter.drawText(QRect(12, int(size * 0.62), size - 24, int(size * 0.18)), _align_c, 'BbCc 123')
+
+        painter.end()
+        parent_dir = os.path.dirname(thumb_path)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        return bool(img.save(thumb_path, 'PNG'))
+    except Exception:
+        return False
+    finally:
+        if font_id >= 0:
+            try:
+                QFontDatabase.removeApplicationFont(font_id)
+            except Exception:
+                pass
+
+
 def is_vdb(path: str) -> bool:
     return os.path.splitext(path or '')[1].lower() == '.vdb'
 
@@ -856,6 +936,7 @@ def _classify_non_image(fname: str) -> Optional[str]:
     if ext in _HDR_EXTS:    return 'hdri'
     if ext in _SBSAR_EXTS:  return 'sbsar'
     if ext in _MODEL_EXTS:  return 'model'
+    if ext in _FONT_EXTS:   return 'font'
     if ext in _JSON_EXTS or ext in _HDA_EXTS: return 'node_tree'
     if ext in _PALETTE_EXTS or ext == '.txt': return 'palette'
     return None
@@ -1393,7 +1474,7 @@ class UserLibraryProvider(LibraryProvider):
                     image_files.append(fname)
                 elif ext in _HDR_EXTS or _is_model_ext_file(dirpath, fname):
                     other_files.append(fname)
-                elif ext in _HDA_EXTS or ext in _SBSAR_EXTS:
+                elif ext in _HDA_EXTS or ext in _SBSAR_EXTS or ext in _FONT_EXTS:
                     other_files.append(fname)
                 elif ext in _JSON_EXTS:
                     _jp = os.path.join(dirpath, fname)
@@ -1811,6 +1892,27 @@ class UserLibraryProvider(LibraryProvider):
                         meta['node_tree_meta'] = _node_tree_meta(full_path)
                         if meta['node_tree_meta'].get('is_material_preset'):
                             continue
+                if asset_type == 'font':
+                    thumb_path = _font_thumb_path(full_path)
+                    if thumb_path and not fs_utils.skip_heavy_online_only(full_path):
+                        needs_regen = (
+                            not os.path.isfile(thumb_path)
+                            or os.path.getmtime(full_path) > os.path.getmtime(thumb_path)
+                        )
+                        if needs_regen:
+                            if not _generate_font_thumb(full_path, thumb_path):
+                                thumb_path = ''
+                    else:
+                        thumb_path = ''
+                    entries.append(AssetEntry(
+                        name=stem,
+                        asset_type='font',
+                        folder_path=dirpath,
+                        preview_path=thumb_path or None,
+                        metadata=meta,
+                        library=self,
+                    ))
+                    continue
                 if asset_type == 'palette':
                     colors = []
                     if not fs_utils.skip_heavy_online_only(full_path):
