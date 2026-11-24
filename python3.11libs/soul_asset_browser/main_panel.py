@@ -1055,11 +1055,14 @@ _FILTER_TYPES = (
     ('material',  'Material'),
     ('pbr',       'PBR'),
     ('hdri',      'HDRI'),
+    ('ies',       'IES Light'),
     ('model',     'Model'),
     ('plant',     'Plant'),
     ('atlas',     'Atlas'),
     ('texture',   'Texture'),
+    ('vector',    'Vector'),
     ('font',      'Font'),
+    ('audio',     'Audio'),
     ('node_tree', 'Node Tree'),
 )
 _FILTER_RENDERERS = ()

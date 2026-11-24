@@ -290,10 +290,18 @@ _TYPE_LABELS = {
     'palette':   'PAL',
     'sbsar':     'SBSAR',
     'font':      'FONT',
+    'vector':    'VEC',
+    'ies':       'IES',
+    'audio':     'AUDIO',
 }
 _FONT_EXT_LABELS: dict = {
     '.ttf': 'TTF', '.otf': 'OTF', '.ttc': 'TTC',
     '.pfb': 'PFB', '.pfa': 'PFA', '.woff': 'WOFF', '.woff2': 'WOFF2',
+}
+_VECTOR_EXT_LABELS: dict = {'.svg': 'SVG', '.ai': 'AI', '.eps': 'EPS'}
+_AUDIO_EXT_LABELS: dict = {
+    '.wav': 'WAV', '.mp3': 'MP3', '.flac': 'FLAC',
+    '.ogg': 'OGG', '.aiff': 'AIFF', '.aif': 'AIF',
 }
 _GEO_EXT_LABELS: dict = {
     '.fbx': 'FBX', '.obj': 'OBJ', '.abc': 'ABC',
@@ -421,6 +429,12 @@ def _badge_label(entry) -> str:
     if t == 'font':
         ext = os.path.splitext(entry.metadata.get('file', '').lower())[1]
         return _FONT_EXT_LABELS.get(ext, 'FONT')
+    if t == 'vector':
+        ext = os.path.splitext(entry.metadata.get('file', '').lower())[1]
+        return _VECTOR_EXT_LABELS.get(ext, 'VEC')
+    if t == 'audio':
+        ext = os.path.splitext(entry.metadata.get('file', '').lower())[1]
+        return _AUDIO_EXT_LABELS.get(ext, 'AUDIO')
     if t in ('hdri', 'texture', 'atlas'):
         ext = os.path.splitext(entry.metadata.get('file', '').lower())[1]
         if ext in _IMG_EXT_LABELS:

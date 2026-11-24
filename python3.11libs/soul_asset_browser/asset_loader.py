@@ -3885,25 +3885,61 @@ class AssetLoader:
                 return self._load_palette(entry, renderer_name)
             elif entry.asset_type == 'font':
                 return self._load_font(entry, use_absolute=use_absolute)
+            elif entry.asset_type == 'vector':
+                return self._load_vector(entry, use_absolute=use_absolute)
+            elif entry.asset_type == 'ies':
+                return self._load_ies(entry, use_absolute=use_absolute)
+            elif entry.asset_type == 'audio':
+                return self._load_audio(entry, use_absolute=use_absolute)
         finally:
             # Transient per-load flag — consume even on failure/early-return so a
             # stale stamp can't misroute later loads or serialize into the scan cache.
             entry.metadata.pop('_force_material', None)
+
+    def _entry_drop_path(self, entry: AssetEntry, use_absolute: bool) -> str:
+        raw_path = (entry.metadata or {}).get('file', '')
+        if not raw_path:
+            return ''
+        return raw_path if use_absolute else self._relativize(raw_path, allow_spaces=True)
+
+    def _drop_hit_node(self):
+        hit = _network_node_at_cursor(_active_network_editor(), self._drop_net_pos)
+        if hit is None and self._drop_screen_pos is not None:
+            hit = _parm_drop_target_node(self._drop_screen_pos)
+        return hit
+
+    @staticmethod
+    def _set_status_msg(msg: str) -> None:
+        import hou
+        try:
+            if hou.isUIAvailable():
+                hou.ui.setStatusMessage(msg, severity=hou.severityType.Message)
+        except Exception:
+            pass
+
+    def _load_sop_file_node(self, net, node_type: str, parm_name: str, entry: AssetEntry, path_val: str):
+        before = set(net.children())
+        node = net.createNode(node_type, _safe_node_name(entry.name))
+        parm = node.parm(parm_name)
+        if parm is not None:
+            parm.set(path_val)
+        _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=node)
+        if not before:
+            node.setDisplayFlag(True)
+            node.setRenderFlag(True)
+        node.setSelected(True, clear_all_selected=True)
+        return node
 
     def _load_font(self, entry: AssetEntry, use_absolute: bool = False):
         """Drop a font file in OBJ or SOP context as a configured Font SOP, or
         update an existing Font SOP when dropped directly onto it."""
         import hou
 
-        raw_path = (entry.metadata or {}).get('file', '')
-        if not raw_path:
+        font_path = self._entry_drop_path(entry, use_absolute)
+        if not font_path:
             return None
-        font_path = raw_path if use_absolute else self._relativize(raw_path, allow_spaces=True)
 
-        hit = _network_node_at_cursor(_active_network_editor(), self._drop_net_pos)
-        if hit is None and self._drop_screen_pos is not None:
-            hit = _parm_drop_target_node(self._drop_screen_pos)
-
+        hit = self._drop_hit_node()
         if hit is not None:
             try:
                 if (hit.type().category() == hou.sopNodeTypeCategory()
@@ -3912,14 +3948,7 @@ class AssetLoader:
                         parm = hit.parm('file')
                         if parm is not None:
                             parm.set(font_path)
-                    try:
-                        if hou.isUIAvailable():
-                            hou.ui.setStatusMessage(
-                                f'Updated font on {hit.name()} to "{entry.name}".',
-                                severity=hou.severityType.Message,
-                            )
-                    except Exception:
-                        pass
+                    self._set_status_msg(f'Updated font on {hit.name()} to "{entry.name}".')
                     return hit
             except Exception:
                 pass
@@ -3933,17 +3962,7 @@ class AssetLoader:
         cat = net.childTypeCategory()
         if cat == hou.sopNodeTypeCategory():
             with hou.undos.group('SoulAssetLib: Load Font'):
-                before = set(net.children())
-                font_node = net.createNode('font', _safe_node_name(entry.name))
-                parm = font_node.parm('file')
-                if parm is not None:
-                    parm.set(font_path)
-                _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=font_node)
-                if not before:
-                    font_node.setDisplayFlag(True)
-                    font_node.setRenderFlag(True)
-                font_node.setSelected(True, clear_all_selected=True)
-            return font_node
+                return self._load_sop_file_node(net, 'font', 'file', entry, font_path)
 
         if cat == hou.objNodeTypeCategory():
             with hou.undos.group('SoulAssetLib: Load Font'):
@@ -3959,6 +3978,228 @@ class AssetLoader:
             return font_node
 
         self._note('Drop font assets in /obj or inside a Geometry (SOP) network.')
+        return None
+
+    def _load_vector(self, entry: AssetEntry, use_absolute: bool = False):
+        """Drop a vector file (.svg/.ai/.eps) in OBJ, SOP, or COP context, or
+        update an existing File SOP/COP in place."""
+        import hou
+
+        vec_path = self._entry_drop_path(entry, use_absolute)
+        if not vec_path:
+            return None
+
+        hit = self._drop_hit_node()
+        if hit is not None:
+            try:
+                hcat = hit.type().category()
+                hname = hit.type().name()
+                if hcat == hou.sopNodeTypeCategory() and hname == 'file':
+                    with hou.undos.group('SoulAssetLib: Update File SOP'):
+                        parm = hit.parm('file')
+                        if parm is not None:
+                            parm.set(vec_path)
+                    self._set_status_msg(f'Updated {hit.name()} to "{entry.name}".')
+                    return hit
+                if hcat == hou.copNodeTypeCategory() and hname == 'file':
+                    with hou.undos.group('SoulAssetLib: Update File COP'):
+                        parm = hit.parm('filename')
+                        if parm is not None:
+                            parm.set(vec_path)
+                    self._set_status_msg(f'Updated {hit.name()} to "{entry.name}".')
+                    return hit
+            except Exception:
+                pass
+
+        net = _network_editor_pwd()
+        if net is None or net.path() == '/':
+            net = hou.node('/obj')
+        if net is None:
+            return None
+
+        cat = net.childTypeCategory()
+        if cat == hou.sopNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load Vector'):
+                return self._load_sop_file_node(net, 'file', 'file', entry, vec_path)
+
+        if cat == hou.objNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load Vector'):
+                geo = net.createNode('geo', _safe_node_name(entry.name))
+                _place_new_obj_node(net, geo, drop_pos=self._drop_net_pos)
+                file_node = geo.createNode('file', _safe_node_name(entry.name))
+                parm = file_node.parm('file')
+                if parm is not None:
+                    parm.set(vec_path)
+                file_node.setDisplayFlag(True)
+                file_node.setRenderFlag(True)
+                geo.setSelected(True, clear_all_selected=True)
+            return file_node
+
+        if cat == hou.copNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load Vector COP'):
+                before = set(net.children())
+                cop_node = net.createNode('file', _safe_node_name(entry.name))
+                parm = cop_node.parm('filename')
+                if parm is not None:
+                    parm.set(vec_path)
+                _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=cop_node)
+                cop_node.setSelected(True, clear_all_selected=True)
+            return cop_node
+
+        self._note('Drop vector assets in /obj, a Geometry (SOP) network, or a COP network.')
+        return None
+
+    @staticmethod
+    def _apply_ies_to_light(node, ies_path: str) -> bool:
+        """Apply an IES profile path to a Solaris LOP light or OBJ hlight node."""
+        # 1. Solaris LOP light (e.g. light::2.0 / Karma Light)
+        ies_file_parm = node.parm('xn__inputsshapingiesfile_n8ahd')
+        if ies_file_parm is None:
+            for p in node.parms():
+                pn = p.name()
+                if 'shapingiesfile' in pn and '_control_' not in pn:
+                    ies_file_parm = p
+                    break
+        if ies_file_parm is not None:
+            en = node.parm('iesenable')
+            if en is not None:
+                en.set(1)
+            ctrl = node.parm('xn__inputsshapingiesfile_control_ombhd')
+            if ctrl is None:
+                for p in node.parms():
+                    if 'shapingiesfile_control' in p.name():
+                        ctrl = p
+                        break
+            if ctrl is not None:
+                try:
+                    ctrl.set('set')
+                except Exception:
+                    pass
+            ies_file_parm.set(ies_path)
+            return True
+
+        # 2. OBJ hlight / custom light with areamap or ies parm
+        for pname in ('areamap', 'ies_file', 'ies', 'ies_map', 'profile'):
+            p = node.parm(pname)
+            if p is not None:
+                p.set(ies_path)
+                return True
+        return False
+
+    def _load_ies(self, entry: AssetEntry, use_absolute: bool = False):
+        """Drop an IES profile in /stage (LOP) or /obj as a light, or apply it
+        to an existing light node when dropped directly onto one."""
+        import hou
+
+        ies_path = self._entry_drop_path(entry, use_absolute)
+        if not ies_path:
+            return None
+
+        hit = self._drop_hit_node()
+        if hit is not None:
+            try:
+                with hou.undos.group('SoulAssetLib: Apply IES Profile'):
+                    applied = self._apply_ies_to_light(hit, ies_path)
+                if applied:
+                    self._set_status_msg(f'Applied IES "{entry.name}" to {hit.name()}.')
+                    return hit
+            except Exception:
+                pass
+
+        net = _network_editor_pwd()
+        if net is None or net.path() == '/':
+            net = hou.node('/stage') or hou.node('/obj')
+        if net is None:
+            return None
+
+        cat = net.childTypeCategory()
+        if cat == hou.lopNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load IES Light'):
+                before = set(net.children())
+                lgt_type = 'light::2.0' if hou.lopNodeTypeCategory().nodeType('light::2.0') else 'light'
+                lgt = net.createNode(lgt_type, _safe_node_name(entry.name))
+                self._apply_ies_to_light(lgt, ies_path)
+                _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=lgt)
+                lgt.setDisplayFlag(True)
+                lgt.setSelected(True, clear_all_selected=True)
+            return lgt
+
+        if cat == hou.objNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load IES Light'):
+                hgt_type = 'hlight::2.0' if hou.objNodeTypeCategory().nodeType('hlight::2.0') else 'hlight'
+                lgt = net.createNode(hgt_type, _safe_node_name(entry.name))
+                self._apply_ies_to_light(lgt, ies_path)
+                _place_new_obj_node(net, lgt, drop_pos=self._drop_net_pos)
+                lgt.setSelected(True, clear_all_selected=True)
+            return lgt
+
+        self._note('Drop IES profiles in /stage (Solaris) or /obj, or onto an existing light node.')
+        return None
+
+    def _load_audio(self, entry: AssetEntry, use_absolute: bool = False):
+        """Drop an audio file into CHOPs, /ch, or /obj as a File CHOP (creating
+        a chopnet when needed), or update an existing File CHOP in place."""
+        import hou
+
+        audio_path = self._entry_drop_path(entry, use_absolute)
+        if not audio_path:
+            return None
+
+        hit = self._drop_hit_node()
+        if hit is not None:
+            try:
+                if (hit.type().category() == hou.chopNodeTypeCategory()
+                        and hit.type().name() == 'file'):
+                    with hou.undos.group('SoulAssetLib: Update File CHOP'):
+                        parm = hit.parm('file')
+                        if parm is not None:
+                            parm.set(audio_path)
+                    self._set_status_msg(f'Updated audio on {hit.name()} to "{entry.name}".')
+                    return hit
+            except Exception:
+                pass
+
+        net = _network_editor_pwd()
+        if net is None or net.path() == '/':
+            net = hou.node('/obj')
+        if net is None:
+            return None
+
+        cat = net.childTypeCategory()
+        if cat == hou.chopNodeTypeCategory():
+            with hou.undos.group('SoulAssetLib: Load Audio CHOP'):
+                before = set(net.children())
+                fchop = net.createNode('file', _safe_node_name(entry.name))
+                parm = fchop.parm('file')
+                if parm is not None:
+                    parm.set(audio_path)
+                _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=fchop)
+                if not before:
+                    fchop.setDisplayFlag(True)
+                    fchop.setAudioFlag(True)
+                fchop.setSelected(True, clear_all_selected=True)
+            return fchop
+
+        is_obj = (cat == hou.objNodeTypeCategory())
+        is_ch = (net.path() == '/ch' or cat == hou.chopNetNodeTypeCategory())
+        if is_obj or is_ch:
+            with hou.undos.group('SoulAssetLib: Load Audio'):
+                before = set(net.children())
+                cnet = net.createNode('chopnet', _safe_node_name(entry.name))
+                if is_obj:
+                    _place_new_obj_node(net, cnet, drop_pos=self._drop_net_pos)
+                else:
+                    _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=cnet)
+                fchop = cnet.createNode('file', _safe_node_name(entry.name))
+                parm = fchop.parm('file')
+                if parm is not None:
+                    parm.set(audio_path)
+                fchop.setDisplayFlag(True)
+                fchop.setAudioFlag(True)
+                cnet.setSelected(True, clear_all_selected=True)
+            return fchop
+
+        self._note('Drop audio assets in a CHOP network, /ch, or /obj, or onto an existing File CHOP.')
         return None
 
     def load_material_only(self, entry: AssetEntry, renderer_name: str,

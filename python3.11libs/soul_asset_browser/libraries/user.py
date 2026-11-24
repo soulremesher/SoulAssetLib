@@ -32,7 +32,11 @@ _PALETTE_TXT_RE = re.compile(r'palette|colors|colours|swatch|swatches|pantone|he
 _HDA_EXTS = {'.hda', '.hdalc', '.hdanc', '.otl', '.otllc', '.otlnc'}
 _SBSAR_EXTS = {'.sbsar'}
 _FONT_EXTS  = {'.ttf', '.otf', '.ttc', '.pfb', '.pfa', '.woff', '.woff2'}
-_ALL_EXTS     = _IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS | _HDA_EXTS | _SBSAR_EXTS | _FONT_EXTS
+_VECTOR_EXTS = {'.svg', '.ai', '.eps'}
+_IES_EXTS    = {'.ies'}
+_AUDIO_EXTS  = {'.wav', '.mp3', '.flac', '.ogg', '.aiff', '.aif'}
+_ALL_EXTS     = (_IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS | _HDA_EXTS
+                 | _SBSAR_EXTS | _FONT_EXTS | _VECTOR_EXTS | _IES_EXTS | _AUDIO_EXTS)
 
 
 def geo_ext_split(fname: str):
@@ -789,14 +793,402 @@ def _palette_thumb_path(file_path: str) -> str:
     return os.path.join(cache_root, key + '_palette_grid.png')
 
 
-def _font_thumb_path(file_path: str) -> str:
-    """Return a cache path for a font specimen PNG, or '' if cache root is unset."""
+def _cached_sidecar_thumb_path(file_path: str, suffix: str) -> str:
     from ..machine_config import thumbnail_root
     cache_root = thumbnail_root()
     if not cache_root:
         return ''
     key = hashlib.md5(file_path.encode('utf-8')).hexdigest()
-    return os.path.join(cache_root, key + '_font_preview.png')
+    return os.path.join(cache_root, key + suffix)
+
+
+def _ensure_cached_thumb(file_path: str, suffix: str, gen_fn) -> str:
+    thumb_path = _cached_sidecar_thumb_path(file_path, suffix)
+    if not thumb_path or fs_utils.skip_heavy_online_only(file_path):
+        return ''
+    try:
+        needs_regen = (
+            not os.path.isfile(thumb_path)
+            or os.path.getmtime(file_path) > os.path.getmtime(thumb_path)
+        )
+    except OSError:
+        needs_regen = True
+    if needs_regen:
+        if not gen_fn(file_path, thumb_path):
+            return ''
+    return thumb_path
+
+
+def _font_thumb_path(file_path: str) -> str:
+    """Return a cache path for a font specimen PNG, or '' if cache root is unset."""
+    return _cached_sidecar_thumb_path(file_path, '_font_preview.png')
+
+
+def _vector_thumb_path(file_path: str) -> str:
+    """Return a cache path for a vector graphic preview PNG, or '' if cache root is unset."""
+    return _cached_sidecar_thumb_path(file_path, '_vector_preview.png')
+
+
+def _ies_thumb_path(file_path: str) -> str:
+    """Return a cache path for an IES light profile preview PNG, or '' if cache root is unset."""
+    return _cached_sidecar_thumb_path(file_path, '_ies_preview.png')
+
+
+def _audio_thumb_path(file_path: str) -> str:
+    """Return a cache path for an audio waveform preview PNG, or '' if cache root is unset."""
+    return _cached_sidecar_thumb_path(file_path, '_audio_preview.png')
+
+
+def _save_qimage_png(img, thumb_path: str) -> bool:
+    parent_dir = os.path.dirname(thumb_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    return bool(img.save(thumb_path, 'PNG'))
+
+
+def _generate_vector_thumb(file_path: str, thumb_path: str, size: int = 256) -> bool:
+    """Render an SVG preview (via QtSvg) or a clean Bezier graphic fallback for AI/EPS."""
+    try:
+        try:
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtGui import QImage, QPainter, QPainterPath, QColor, QPen, QFont
+            from PySide6.QtCore import Qt, QRect, QRectF, QPointF
+            _fmt = QImage.Format.Format_RGBA8888
+            _aa = QPainter.RenderHint.Antialiasing
+            _nopen = Qt.PenStyle.NoPen
+            _nobrush = Qt.BrushStyle.NoBrush
+            _align_c = Qt.AlignmentFlag.AlignCenter
+        except ImportError:
+            from PySide2.QtWidgets import QApplication
+            from PySide2.QtGui import QImage, QPainter, QPainterPath, QColor, QPen, QFont
+            from PySide2.QtCore import Qt, QRect, QRectF, QPointF
+            _fmt = QImage.Format.Format_RGBA8888
+            _aa = QPainter.Antialiasing
+            _nopen = Qt.NoPen
+            _nobrush = Qt.NoBrush
+            _align_c = Qt.AlignCenter
+    except Exception:
+        return False
+    if QApplication.instance() is None:
+        return False
+
+    ext = os.path.splitext(file_path)[1].lower()
+    try:
+        img = QImage(size, size, _fmt)
+        # Mid-slate studio backdrop with subtle 16px checker ensures both light and dark SVGs pop
+        img.fill(QColor('#282b34'))
+        painter = QPainter(img)
+        painter.setRenderHint(_aa, True)
+
+        if ext == '.svg':
+            tile = 16
+            c_alt = QColor('#2f333e')
+            painter.setPen(_nopen)
+            painter.setBrush(c_alt)
+            for gy in range(0, size, tile):
+                for gx in range(0, size, tile):
+                    if ((gx // tile) + (gy // tile)) % 2 == 0:
+                        painter.drawRect(gx, gy, tile, tile)
+            try:
+                from PySide6.QtSvg import QSvgRenderer
+            except ImportError:
+                from PySide2.QtSvg import QSvgRenderer
+            renderer = QSvgRenderer(file_path)
+            if renderer.isValid():
+                def_sz = renderer.defaultSize()
+                pad = int(size * 0.12)
+                avail = size - pad * 2
+                w = max(1.0, float(def_sz.width())) if def_sz.isValid() and def_sz.width() > 0 else float(avail)
+                h = max(1.0, float(def_sz.height())) if def_sz.isValid() and def_sz.height() > 0 else float(avail)
+                scale = min(avail / w, avail / h)
+                rw, rh = w * scale, h * scale
+                target = QRectF((size - rw) * 0.5, (size - rh) * 0.5, rw, rh)
+                renderer.render(painter, target)
+                painter.end()
+                return _save_qimage_png(img, thumb_path)
+
+        # Clean Bezier glyph + extension label for AI / EPS / SVG fallback
+        painter.setBrush(_nobrush)
+        painter.setPen(QPen(QColor('#ea8200'), 3.0))
+        path = QPainterPath(QPointF(size * 0.22, size * 0.62))
+        path.cubicTo(
+            QPointF(size * 0.34, size * 0.20),
+            QPointF(size * 0.66, size * 0.20),
+            QPointF(size * 0.78, size * 0.62),
+        )
+        painter.drawPath(path)
+        painter.setPen(QPen(QColor('#8b93a6'), 1.5))
+        painter.drawLine(QPointF(size * 0.24, size * 0.28), QPointF(size * 0.76, size * 0.28))
+        painter.setBrush(QColor('#f2f4f8'))
+        painter.setPen(_nopen)
+        for px, py in ((0.22, 0.62), (0.50, 0.28), (0.78, 0.62)):
+            painter.drawEllipse(QPointF(size * px, size * py), 5.0, 5.0)
+        f = QFont()
+        f.setPixelSize(int(size * 0.13))
+        f.setBold(True)
+        painter.setFont(f)
+        painter.setPen(QColor('#d0d5e0'))
+        painter.drawText(QRect(0, int(size * 0.68), size, int(size * 0.22)), _align_c, ext.lstrip('.').upper() or 'VEC')
+        painter.end()
+        return _save_qimage_png(img, thumb_path)
+    except Exception:
+        return False
+
+
+def _parse_ies_profile(file_path: str):
+    """Parse LM-63 .ies vertical angles (deg) and normalized first-plane candela values."""
+    try:
+        with open(file_path, 'r', encoding='utf-8', errors='replace') as fh:
+            text = fh.read(128 * 1024)
+    except OSError:
+        return None
+    lines = text.splitlines()
+    tilt_idx = -1
+    for i, ln in enumerate(lines):
+        if ln.strip().upper().startswith('TILT='):
+            tilt_idx = i
+            break
+    if tilt_idx < 0:
+        return None
+    tokens = []
+    for ln in lines[tilt_idx + 1:]:
+        parts = ln.replace(',', ' ').split()
+        if parts:
+            tokens.extend(parts)
+    try:
+        nums = [float(tok) for tok in tokens]
+        if len(nums) < 13:
+            return None
+        n_vert = int(nums[3])
+        n_horiz = int(nums[4])
+        if n_vert <= 0 or n_horiz <= 0 or len(nums) < 13 + n_vert + n_horiz + n_vert:
+            return None
+        v_angles = nums[13:13 + n_vert]
+        c_start = 13 + n_vert + n_horiz
+        c_vals = nums[c_start:c_start + n_vert]
+        peak = max(c_vals) if c_vals else 0.0
+        if peak <= 0.0:
+            return None
+        norm = [max(0.0, v / peak) for v in c_vals]
+        return v_angles, norm
+    except Exception:
+        return None
+
+
+def _generate_ies_thumb(file_path: str, thumb_path: str, size: int = 256) -> bool:
+    """Render an authentic dark-studio photometric light cone from an .ies profile."""
+    import bisect, math
+    try:
+        try:
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtGui import QImage, QPainter, QColor, QFont
+            from PySide6.QtCore import Qt, QRect, QPointF
+            _fmt = QImage.Format.Format_RGBA8888
+            _smooth = Qt.TransformationMode.SmoothTransformation
+            _aa = QPainter.RenderHint.Antialiasing
+            _nopen = Qt.PenStyle.NoPen
+            _align_c = Qt.AlignmentFlag.AlignCenter
+        except ImportError:
+            from PySide2.QtWidgets import QApplication
+            from PySide2.QtGui import QImage, QPainter, QColor, QFont
+            from PySide2.QtCore import Qt, QRect, QPointF
+            _fmt = QImage.Format.Format_RGBA8888
+            _smooth = Qt.SmoothTransformation
+            _aa = QPainter.Antialiasing
+            _nopen = Qt.NoPen
+            _align_c = Qt.AlignCenter
+    except Exception:
+        return False
+    if QApplication.instance() is None:
+        return False
+
+    profile = _parse_ies_profile(file_path)
+    try:
+        if profile is not None:
+            v_angles, norm = profile
+            grid = 96
+            small = QImage(grid, grid, _fmt)
+            ex = grid * 0.5
+            ey = grid * 0.12
+            inv_span = 1.0 / (grid * 0.72)
+            for py in range(grid):
+                dy = py - ey
+                for px in range(grid):
+                    dx = px - ex
+                    r2 = dx * dx + dy * dy
+                    if dy < 0:
+                        theta = 180.0 - math.degrees(math.atan2(abs(dx), -dy))
+                    elif dy == 0 and dx == 0:
+                        theta = 0.0
+                    else:
+                        theta = math.degrees(math.atan2(abs(dx), dy))
+                    if theta <= v_angles[0]:
+                        val = norm[0]
+                    elif theta >= v_angles[-1]:
+                        val = 0.0 if v_angles[-1] < 179.0 else norm[-1]
+                    else:
+                        idx = bisect.bisect_right(v_angles, theta)
+                        a0, a1 = v_angles[idx - 1], v_angles[idx]
+                        t = (theta - a0) / (a1 - a0) if a1 > a0 else 0.0
+                        val = norm[idx - 1] * (1.0 - t) + norm[idx] * t
+                    dist = math.sqrt(r2) * inv_span
+                    atten = 1.0 / (1.0 + 3.2 * dist * dist)
+                    glow = min(1.0, (val ** 0.65) * atten * 1.45)
+                    r = min(255, int(18 + glow * 237))
+                    g = min(255, int(20 + glow * 204))
+                    b = min(255, int(26 + glow * 140))
+                    small.setPixelColor(px, py, QColor(r, g, b, 255))
+            img = small.scaled(size, size, Qt.AspectRatioMode.IgnoreAspectRatio if hasattr(Qt, 'AspectRatioMode') else Qt.IgnoreAspectRatio, _smooth)
+            painter = QPainter(img)
+            painter.setRenderHint(_aa, True)
+            painter.setPen(_nopen)
+            painter.setBrush(QColor('#fff4d8'))
+            painter.drawEllipse(QPointF(size * 0.5, size * 0.12), 4.0, 4.0)
+            painter.end()
+            return _save_qimage_png(img, thumb_path)
+
+        # Fallback photometric cone if malformed IES
+        img = QImage(size, size, _fmt)
+        img.fill(QColor('#14161c'))
+        painter = QPainter(img)
+        painter.setRenderHint(_aa, True)
+        f = QFont()
+        f.setPixelSize(int(size * 0.16))
+        f.setBold(True)
+        painter.setFont(f)
+        painter.setPen(QColor('#ffe0a8'))
+        painter.drawText(QRect(0, 0, size, size), _align_c, 'IES')
+        painter.end()
+        return _save_qimage_png(img, thumb_path)
+    except Exception:
+        return False
+
+
+def _read_wav_peaks(file_path: str, num_bars: int = 40):
+    """Fast strided peak extraction from PCM WAV using stdlib wave."""
+    import wave, struct
+    try:
+        with wave.open(file_path, 'rb') as wf:
+            n_frames = wf.getnframes()
+            n_ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            if n_frames <= 0 or n_ch <= 0 or sw not in (1, 2, 3, 4):
+                return None
+            max_amp = float(128 if sw == 1 else (1 << (8 * sw - 1)))
+            peaks = []
+            step = max(1, n_frames // num_bars)
+            sample_cap = 32  # read small window per bar for O(1) I/O on large files
+            for i in range(num_bars):
+                pos = min(n_frames - 1, i * step)
+                wf.setpos(pos)
+                frames = wf.readframes(min(sample_cap, n_frames - pos))
+                if not frames:
+                    peaks.append(0.08)
+                    continue
+                bar_max = 0
+                stride = n_ch * sw
+                if sw == 2:
+                    cnt = len(frames) // 2
+                    for val in struct.unpack(f'<{cnt}h', frames[:cnt * 2]):
+                        a = abs(val)
+                        if a > bar_max:
+                            bar_max = a
+                elif sw == 1:
+                    for b in frames:
+                        a = abs(b - 128)
+                        if a > bar_max:
+                            bar_max = a
+                elif sw == 4:
+                    cnt = len(frames) // 4
+                    for val in struct.unpack(f'<{cnt}i', frames[:cnt * 4]):
+                        a = abs(val)
+                        if a > bar_max:
+                            bar_max = a
+                else:  # 24-bit PCM
+                    for off in range(0, len(frames) - 2, stride):
+                        b0, b1, b2 = frames[off], frames[off + 1], frames[off + 2]
+                        val = b0 | (b1 << 8) | (b2 << 16)
+                        if val & 0x800000:
+                            val -= 0x1000000
+                        a = abs(val)
+                        if a > bar_max:
+                            bar_max = a
+                peaks.append(bar_max / max_amp)
+            top = max(peaks) if peaks else 1.0
+            if top > 0.0:
+                peaks = [max(0.08, min(1.0, p / top)) for p in peaks]
+            return peaks
+    except Exception:
+        return None
+
+
+def _generate_audio_thumb(file_path: str, thumb_path: str, size: int = 256) -> bool:
+    """Render an audio waveform preview PNG (real WAV peaks or clean stylized bars)."""
+    import math
+    try:
+        try:
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtGui import QImage, QPainter, QColor, QFont
+            from PySide6.QtCore import Qt, QRect, QRectF
+            _fmt = QImage.Format.Format_RGBA8888
+            _aa = QPainter.RenderHint.Antialiasing
+            _nopen = Qt.PenStyle.NoPen
+            _align_c = Qt.AlignmentFlag.AlignCenter
+        except ImportError:
+            from PySide2.QtWidgets import QApplication
+            from PySide2.QtGui import QImage, QPainter, QColor, QFont
+            from PySide2.QtCore import Qt, QRect, QRectF
+            _fmt = QImage.Format.Format_RGBA8888
+            _aa = QPainter.Antialiasing
+            _nopen = Qt.NoPen
+            _align_c = Qt.AlignCenter
+    except Exception:
+        return False
+    if QApplication.instance() is None:
+        return False
+
+    ext = os.path.splitext(file_path)[1].lower()
+    peaks = _read_wav_peaks(file_path, 36) if ext == '.wav' else None
+    if not peaks:
+        # Deterministic stylized envelope seeded by filename
+        seed = sum(ord(ch) for ch in os.path.basename(file_path))
+        peaks = [
+            max(0.14, min(1.0, 0.25 + 0.65 * abs(math.sin((i + 1) * 0.42 + seed * 0.13)) * math.sin(math.pi * (i + 0.5) / 36)))
+            for i in range(36)
+        ]
+
+    try:
+        img = QImage(size, size, _fmt)
+        img.fill(QColor('#1e2026'))
+        painter = QPainter(img)
+        painter.setRenderHint(_aa, True)
+        painter.setPen(_nopen)
+
+        n = len(peaks)
+        pad_x = size * 0.10
+        avail_w = size - pad_x * 2
+        slot_w = avail_w / n
+        bar_w = max(2.0, slot_w * 0.58)
+        cy = size * 0.46
+        max_half_h = size * 0.28
+
+        for i, pk in enumerate(peaks):
+            bh = max(4.0, pk * max_half_h * 2.0)
+            bx = pad_x + i * slot_w + (slot_w - bar_w) * 0.5
+            by = cy - bh * 0.5
+            painter.setBrush(QColor('#ea8200' if i % 2 == 0 else '#f5a623'))
+            painter.drawRoundedRect(QRectF(bx, by, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
+
+        f = QFont()
+        f.setPixelSize(int(size * 0.10))
+        f.setBold(True)
+        painter.setFont(f)
+        painter.setPen(QColor('#9ba3b4'))
+        painter.drawText(QRect(0, int(size * 0.77), size, int(size * 0.16)), _align_c, ext.lstrip('.').upper() or 'AUDIO')
+        painter.end()
+        return _save_qimage_png(img, thumb_path)
+    except Exception:
+        return False
 
 
 def _generate_font_thumb(file_path: str, thumb_path: str, size: int = 256) -> bool:
@@ -937,6 +1329,9 @@ def _classify_non_image(fname: str) -> Optional[str]:
     if ext in _SBSAR_EXTS:  return 'sbsar'
     if ext in _MODEL_EXTS:  return 'model'
     if ext in _FONT_EXTS:   return 'font'
+    if ext in _VECTOR_EXTS: return 'vector'
+    if ext in _IES_EXTS:    return 'ies'
+    if ext in _AUDIO_EXTS:  return 'audio'
     if ext in _JSON_EXTS or ext in _HDA_EXTS: return 'node_tree'
     if ext in _PALETTE_EXTS or ext == '.txt': return 'palette'
     return None
@@ -1474,7 +1869,7 @@ class UserLibraryProvider(LibraryProvider):
                     image_files.append(fname)
                 elif ext in _HDR_EXTS or _is_model_ext_file(dirpath, fname):
                     other_files.append(fname)
-                elif ext in _HDA_EXTS or ext in _SBSAR_EXTS or ext in _FONT_EXTS:
+                elif ext in _HDA_EXTS or ext in _SBSAR_EXTS or ext in _FONT_EXTS or ext in _VECTOR_EXTS or ext in _IES_EXTS or ext in _AUDIO_EXTS:
                     other_files.append(fname)
                 elif ext in _JSON_EXTS:
                     _jp = os.path.join(dirpath, fname)
@@ -1892,21 +2287,18 @@ class UserLibraryProvider(LibraryProvider):
                         meta['node_tree_meta'] = _node_tree_meta(full_path)
                         if meta['node_tree_meta'].get('is_material_preset'):
                             continue
-                if asset_type == 'font':
-                    thumb_path = _font_thumb_path(full_path)
-                    if thumb_path and not fs_utils.skip_heavy_online_only(full_path):
-                        needs_regen = (
-                            not os.path.isfile(thumb_path)
-                            or os.path.getmtime(full_path) > os.path.getmtime(thumb_path)
-                        )
-                        if needs_regen:
-                            if not _generate_font_thumb(full_path, thumb_path):
-                                thumb_path = ''
-                    else:
-                        thumb_path = ''
+                if asset_type in ('font', 'vector', 'ies', 'audio'):
+                    _thumb_makers = {
+                        'font':   ('_font_preview.png',   _generate_font_thumb),
+                        'vector': ('_vector_preview.png', _generate_vector_thumb),
+                        'ies':    ('_ies_preview.png',    _generate_ies_thumb),
+                        'audio':  ('_audio_preview.png',  _generate_audio_thumb),
+                    }
+                    _suf, _gen = _thumb_makers[asset_type]
+                    thumb_path = _ensure_cached_thumb(full_path, _suf, _gen)
                     entries.append(AssetEntry(
                         name=stem,
-                        asset_type='font',
+                        asset_type=asset_type,
                         folder_path=dirpath,
                         preview_path=thumb_path or None,
                         metadata=meta,

@@ -795,7 +795,7 @@ class PreviewPanel(QWidget):
             self._refresh_settings_section_header()
             self._queue_rescale_thumbnail()
             return
-        if entry.asset_type == 'font':
+        if entry.asset_type in ('font', 'vector', 'ies', 'audio'):
             self._sbsar_wrap.setVisible(False)
             self._refresh_usd_section(entry)
             self.refresh_sync_state(entry)
@@ -2259,7 +2259,7 @@ class PreviewPanel(QWidget):
             self._queue_rescale_thumbnail()
 
     def _refresh_presets_section(self, entry: Optional[AssetEntry]):
-        if entry is None or entry.asset_type in ('folder', 'palette', 'hdri', 'texture', 'pbr', 'font'):
+        if entry is None or entry.asset_type in ('folder', 'palette', 'hdri', 'texture', 'pbr', 'font', 'vector', 'ies', 'audio'):
             self._presets_wrap.setVisible(False)
             return
         from .asset_loader import preset_key_path
