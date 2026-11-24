@@ -189,11 +189,12 @@ def apply_table_style(table, theme) -> None:
 
 
 def section_card_style(theme) -> str:
+    radius = getattr(theme, 'radius_lg', theme.border_radius)
     style = (
         f'QWidget[role="section_card"] {{'
         f' background: {theme.card_bg};'
         f' border: 1px solid {theme.section_border};'
-        f' border-radius: {theme.border_radius};'
+        f' border-radius: {radius};'
         f'}}'
     )
     if hasattr(theme, 'card_bg_inset'):
@@ -201,7 +202,7 @@ def section_card_style(theme) -> str:
             f'QWidget[role="section_card"] QWidget[role="section_card"] {{'
             f' background: {theme.card_bg_inset};'
             f' border: 1px solid {theme.section_border};'
-            f' border-radius: {theme.border_radius};'
+            f' border-radius: {radius};'
             f'}}'
         )
     return style

@@ -30,30 +30,36 @@ from typing import Optional
 @dataclass
 class Theme:
     # ------------------------------------------------------------------
-    # Brand accent — primary CTA ("Load into Scene")
+    # Brand accent — primary CTA & active pills
     # ------------------------------------------------------------------
-    accent:         str = '#ea8200'   # Vibrant orange matching SoulShot CTA
-    accent_hover:   str = '#f59e0b'
-    accent_pressed: str = '#c26a00'
-    accent_border:  str = '#ea8200'
-    accent_disabled: str = '#5c3800'   # dimmed accent for a disabled primary CTA (unmet prerequisite)
+    accent:             str = '#ea8200'
+    accent_hover:       str = '#f59e0b'
+    accent_pressed:     str = '#c26a00'
+    accent_border:      str = '#ea8200'
+    accent_disabled:    str = '#5c3800'
+    accent_soft:        str = 'rgba(234, 130, 0, 38)'
+    accent_border_soft: str = 'rgba(234, 130, 0, 115)'
 
     # ------------------------------------------------------------------
-    # Brand drop-indicator blue — drag visuals + renderer-toggle checked state
+    # Brand drop-indicator & drag visuals
     # ------------------------------------------------------------------
-    drop_indicator:           str = '#cc7a00'                    # full-strength move/drop indicator line
-    drop_indicator_drag_bg:   str = 'rgba(204, 122, 0, 50)'      # row tint during drag
-    drop_indicator_drag_text: str = 'rgba(220, 220, 220, 130)'   # faded text during drag
+    drop_indicator:           str = '#cc7a00'
+    drop_indicator_drag_bg:   str = 'rgba(204, 122, 0, 50)'
+    drop_indicator_drag_text: str = 'rgba(220, 220, 220, 130)'
 
     # ------------------------------------------------------------------
-    # Surface — custom containers (thumbnail well, drag highlight)
+    # Surface — SoulStory-aligned luminance ramp (overridden by live Houdini palette)
     # ------------------------------------------------------------------
-    bg_sunken:     str = '#222'   # thumbnail well bg
-    border_subtle: str = '#555'   # thumbnail well border
-    border_hover:  str = '#777'   # drag-target border highlight (asset_tree, asset_grid)
-    card_bg:        str = 'rgba(0, 0, 0, 14)'         # prefs section backdrop tint
-    card_bg_inset:  str = 'rgba(0, 0, 0, 28)'         # deeper nested section tint
-    section_border: str = 'rgba(255, 255, 255, 18)'  # prefs section card outline
+    surface_canvas:   str = '#1c1e24'   # deepest well (grid, thumbnail framing, tree inset pills)
+    surface_panel:    str = '#24272f'   # panel & card body
+    surface_elevated: str = '#2c303a'   # interactive hover & elevated buttons
+    bg_sunken:     str = '#222'
+    border_subtle: str = 'rgba(255, 255, 255, 24)'
+    border_strong: str = 'rgba(255, 255, 255, 48)'
+    border_hover:  str = '#777'
+    card_bg:        str = 'rgba(0, 0, 0, 14)'
+    card_bg_inset:  str = 'rgba(0, 0, 0, 28)'
+    section_border: str = 'rgba(255, 255, 255, 24)'
 
     # ------------------------------------------------------------------
     # Browse-area surface slots (theming) — None = use Houdini's native
@@ -107,7 +113,10 @@ class Theme:
     # ------------------------------------------------------------------
     # Shape
     # ------------------------------------------------------------------
-    border_radius: str = '4px'   # CTA corners
+    radius_sm:     str = '6px'
+    radius_md:     str = '8px'
+    radius_lg:     str = '10px'
+    border_radius: str = '8px'   # interactive control corners
 
     # ------------------------------------------------------------------
     # Painter — badge / favorite star (asset grid)
@@ -127,8 +136,8 @@ class Theme:
     card_label_gap:   int = 5           # name row -> badge row vertical gap
     card_badge_scale: float = 0.7       # type-badge font size vs the card's host font (metric-aware, UI_SYSTEM §21)
     chip_pad:         int = 5           # padding INSIDE a chip (type badge / sync chip)
-    chip_radius:      int = 3           # chip corner radius
-    card_radius:      int = 6           # asset card corner radius (grid tiles + drag pixmap)
+    chip_radius:      int = 5           # chip corner radius
+    card_radius:      int = 10          # asset card corner radius (grid tiles + drag pixmap)
     tile_size_default: int = 96         # default grid tile size (slider initial; platform-scaled at init)
     hover_wash_alpha:      int = 24     # palette tile hover — band wash
     hover_wash_icon_alpha: int = 36     # palette tile hover — icon overlay wash
@@ -250,10 +259,12 @@ class Theme:
     # ------------------------------------------------------------------
 
     def thumbnail_style(self) -> str:
-        # Default theme: no fill, so the well (and the letterboxing around a
-        # thumbnail) tracks the host instead of pinning a sunken surface.
-        fill = '' if _native_chrome() else f'background: {self.bg_sunken}; '
-        return f'{fill}border: 1px solid {self.border_subtle};'
+        # Framed thumbnail well matching SoulStory's canvas cards.
+        return (
+            f'background: {self.surface_canvas};'
+            f' border: 1px solid {self.border_subtle};'
+            f' border-radius: {self.radius_lg};'
+        )
 
     def field_frame_style(self, focused: bool = False) -> str:
         """Wrapper frame for a chrome-less input. Qt has no `:focus-within`, so
@@ -515,45 +526,146 @@ class Theme:
         return f'{selector} {{ background: {bg}; }}' if bg else ''
 
     def tab_bar_style(self) -> str:
-        """Modern tab bar matching Houdini 22 look and feel."""
+        """Segmented-pill tab bar matching SoulStory while reading Houdini's palette."""
         return (
             'QTabWidget::pane { border: none; background: transparent; }'
             'QTabBar { background: transparent; qproperty-drawBase: 0; }'
             'QTabBar::tab {'
             ' background: transparent;'
             f' color: {self.text_muted};'
-            ' padding: 6px 16px;'
-            f' border-radius: {self.border_radius};'
+            ' padding: 5px 14px;'
+            f' border-radius: {self.radius_sm};'
             ' margin: 2px 3px;'
             ' font-weight: 500;'
-            ' border: none;'
+            ' border: 1px solid transparent;'
             '}'
             'QTabBar::tab:hover:!selected {'
             f' color: {self.text_primary};'
-            f' background: {self.button_hover};'
+            f' background: {self.surface_elevated};'
+            f' border: 1px solid {self.border_subtle};'
             '}'
             'QTabBar::tab:selected {'
-            f' background: {self.button_bg};'
+            f' background: {self.accent_soft};'
             f' color: {self.text_primary};'
-            f' border-bottom: 2px solid {self.accent};'
-            ' font-weight: bold;'
+            f' border: 1px solid {self.accent_border_soft};'
+            ' font-weight: 600;'
+            '}'
+        )
+
+    def toolbar_btn_style(self) -> str:
+        """Compact rounded toolbar buttons (Browse, Maps, View, Filter, Reload)."""
+        return (
+            f'QPushButton {{'
+            f' background-color: {self.surface_canvas};'
+            f' color: {self.text_secondary};'
+            f' border: 1px solid {self.border_subtle};'
+            f' border-radius: {self.radius_md};'
+            ' padding: 3px 8px;'
+            '}'
+            f'QPushButton:hover {{'
+            f' background-color: {self.surface_elevated};'
+            f' border-color: {self.border_strong};'
+            f' color: {self.text_primary};'
+            '}'
+            f'QPushButton:pressed {{'
+            f' background-color: {self.button_pressed};'
+            f'}}'
+            f'QPushButton:checked {{'
+            f' background-color: {self.accent_soft};'
+            f' border-color: {self.accent_border_soft};'
+            f' color: {self.text_primary};'
+            ' font-weight: 600;'
+            '}'
+        )
+
+    def panel_chrome_qss(self) -> str:
+        """Compiled root chrome QSS: slim scrollbars, custom slider, crisp text inputs."""
+        return (
+            f'QWidget#SoulAssetBrowserPanel, QWidget#SoulBrowserContent {{'
+            f' background-color: {self.window_bg};'
+            f' color: {self.text_primary};'
+            f'}}'
+            'QScrollBar:vertical {'
+            ' background: transparent;'
+            ' width: 7px;'
+            ' margin: 2px 0px;'
+            '}'
+            'QScrollBar::handle:vertical {'
+            f' background: {self.border_subtle};'
+            ' min-height: 24px;'
+            ' border-radius: 3px;'
+            '}'
+            'QScrollBar::handle:vertical:hover {'
+            f' background: {self.border_strong};'
+            '}'
+            'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,'
+            'QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {'
+            ' background: transparent;'
+            ' height: 0px;'
+            '}'
+            'QScrollBar:horizontal {'
+            ' background: transparent;'
+            ' height: 7px;'
+            ' margin: 0px 2px;'
+            '}'
+            'QScrollBar::handle:horizontal {'
+            f' background: {self.border_subtle};'
+            ' min-width: 24px;'
+            ' border-radius: 3px;'
+            '}'
+            'QScrollBar::handle:horizontal:hover {'
+            f' background: {self.border_strong};'
+            '}'
+            'QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,'
+            'QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {'
+            ' background: transparent;'
+            ' width: 0px;'
+            '}'
+            'QSlider::groove:horizontal {'
+            ' height: 4px;'
+            f' background: {self.border_strong};'
+            ' border-radius: 2px;'
+            '}'
+            'QSlider::sub-page:horizontal {'
+            f' background: {self.accent};'
+            ' border-radius: 2px;'
+            '}'
+            'QSlider::handle:horizontal {'
+            f' background: {self.accent};'
+            f' border: 1px solid {self.surface_panel};'
+            ' width: 12px;'
+            ' height: 12px;'
+            ' margin: -4px 0;'
+            ' border-radius: 6px;'
+            '}'
+            'QSlider::handle:horizontal:hover {'
+            f' background: {self.accent_hover};'
+            '}'
+            'QLineEdit {'
+            f' border: 1px solid {self.border_field};'
+            f' border-radius: {self.radius_md};'
+            f' background-color: {self.surface_canvas};'
+            ' padding: 3px 8px;'
+            '}'
+            'QLineEdit:focus {'
+            f' border: 1px solid {self.accent};'
             '}'
         )
 
     def secondary_btn_style(self, font_height: int = None) -> str:
-        """Sleek secondary button matching Houdini theme."""
+        """Sleek secondary button matching Houdini theme and SoulStory surfaces."""
         pad = max(4, int(font_height * 0.3)) if font_height else 4
         return (
             f'QPushButton {{'
             f' background-color: {self.button_bg};'
             f' color: {self.text_primary};'
             f' border: 1px solid {self.border_field};'
-            f' border-radius: {self.border_radius};'
+            f' border-radius: {self.radius_md};'
             f' padding: {pad}px 10px;'
             f'}}'
             f'QPushButton:hover {{'
             f' background-color: {self.button_hover};'
-            f' border-color: {self.border_hover};'
+            f' border-color: {self.border_strong};'
             f' color: {self.text_primary};'
             f'}}'
             f'QPushButton:pressed {{'
@@ -561,10 +673,10 @@ class Theme:
             f' border-color: {self.border_field};'
             f'}}'
             f'QPushButton:checked {{'
-            f' background-color: {self.accent};'
-            f' color: {self.text_on_accent};'
-            f' border-color: {self.accent_border};'
-            f' font-weight: bold;'
+            f' background-color: {self.accent_soft};'
+            f' color: {self.text_primary};'
+            f' border-color: {self.accent_border_soft};'
+            f' font-weight: 600;'
             f'}}'
             f'QPushButton:disabled {{'
             f' color: {self.text_disabled};'
@@ -601,13 +713,13 @@ class Theme:
             f'QMenu {{'
             f' background-color: {self.popup_bg};'
             f' color: {self.text_primary};'
-            f' border: 1px solid {self.border_field};'
-            f' border-radius: {self.border_radius};'
+            f' border: 1px solid {self.border_strong};'
+            f' border-radius: {self.radius_lg};'
             f' padding: 4px;'
             f'}}'
             f'QMenu::item {{'
             f' padding: {pad_v}px {pad_h}px;'
-            f' border-radius: 3px;'
+            f' border-radius: {self.radius_sm};'
             f' background: transparent;'
             f'}}'
             f'QMenu::item:selected {{'
@@ -748,24 +860,35 @@ def _derive_native_tokens(t: 'Theme') -> None:
 
     is_light = win.lightnessF() > 0.5
 
-    t.window_bg       = win.name()
-    t.input_bg        = base.name()
-    t.button_bg       = btn.name()
-    t.button_hover    = btn.lighter(115).name() if not is_light else btn.darker(108).name()
-    t.button_pressed  = btn.darker(115).name() if not is_light else btn.darker(118).name()
-    t.text_primary    = text.name()
-    t.text_secondary  = win_text.name()
-    t.border_field    = win.darker(120).name() if not is_light else win.darker(135).name()
-    t.border_subtle   = win.darker(115).name() if not is_light else win.darker(125).name()
-    t.border_hover    = hl.name() if hl.isValid() else (win.lighter(130).name() if not is_light else win.darker(160).name())
-    t.bg_sunken       = base.darker(110).name() if not is_light else shadow.name()
+    t.window_bg        = win.name()
+    t.input_bg         = base.name()
+    t.surface_canvas   = win.darker(118).name() if not is_light else win.darker(105).name()
+    t.surface_panel    = win.name()
+    t.surface_elevated = (
+        btn.name() if ((not is_light and btn.lightnessF() > win.lightnessF())
+                       or (is_light and btn.lightnessF() < win.lightnessF()))
+        else (win.lighter(116).name() if not is_light else win.darker(108).name())
+    )
+    t.button_bg        = btn.name()
+    t.button_hover     = btn.lighter(115).name() if not is_light else btn.darker(108).name()
+    t.button_pressed   = btn.darker(115).name() if not is_light else btn.darker(118).name()
+    t.text_primary     = text.name()
+    t.text_secondary   = win_text.name()
+    t.border_subtle    = 'rgba(255, 255, 255, 24)' if not is_light else 'rgba(0, 0, 0, 28)'
+    t.border_strong    = 'rgba(255, 255, 255, 48)' if not is_light else 'rgba(0, 0, 0, 56)'
+    t.border_field     = t.border_subtle
+    t.border_field_hover = t.border_strong
+    t.border_hover     = hl.name() if hl.isValid() else (win.lighter(130).name() if not is_light else win.darker(160).name())
+    t.bg_sunken        = t.surface_canvas
 
     hl_name = hl.name() if hl.isValid() else '#ea8200'
-    t.accent          = hl_name
-    t.accent_hover    = hl.lighter(112).name() if hl.isValid() else '#f59e0b'
-    t.accent_pressed  = hl.darker(125).name() if hl.isValid() else '#c26a00'
-    t.accent_border   = hl.lighter(125).name() if hl.isValid() else '#ea8200'
-    t.accent_disabled = hl.darker(190).name() if hl.isValid() else '#5c3800'
+    t.accent             = hl_name
+    t.accent_hover       = hl.lighter(112).name() if hl.isValid() else '#f59e0b'
+    t.accent_pressed     = hl.darker(125).name() if hl.isValid() else '#c26a00'
+    t.accent_border      = hl.lighter(125).name() if hl.isValid() else '#ea8200'
+    t.accent_disabled    = hl.darker(190).name() if hl.isValid() else '#5c3800'
+    t.accent_soft        = f'rgba({hl.red()}, {hl.green()}, {hl.blue()}, {38 if not is_light else 30})'
+    t.accent_border_soft = f'rgba({hl.red()}, {hl.green()}, {hl.blue()}, {115 if not is_light else 105})'
     if hl.lightnessF() > 0.45 or hl_name.lower() in ('#ea8200', '#f59e0b', '#b36600', '#ff6b00'):
         t.text_on_accent = '#111111'
     else:
@@ -787,12 +910,12 @@ def _derive_native_tokens(t: 'Theme') -> None:
         t.icon_fallback_fg = text.lighter(170).name()
         t.table_row_bg     = 'rgba(0, 0, 0, 30)'
         t.table_alt_row_bg = 'rgba(0, 0, 0, 80)'
-        t.card_bg          = 'rgba(0, 0, 0, 20)'
-        t.card_bg_inset    = 'rgba(0, 0, 0, 40)'
+        t.card_bg          = t.surface_panel
+        t.card_bg_inset    = t.surface_canvas
         t.table_row_hover  = 'rgba(0, 0, 0, 40)'
         t.table_column_divider = 'rgba(0, 0, 0, 50)'
         t.nav_group_divider    = 'rgba(0, 0, 0, 120)'
-        t.section_border       = 'rgba(0, 0, 0, 60)'
+        t.section_border       = t.border_subtle
         t.tab_selected_bg      = t.button_bg
         t.tab_hover_bg         = t.button_hover
     else:
@@ -803,12 +926,12 @@ def _derive_native_tokens(t: 'Theme') -> None:
         t.icon_fallback_fg = '#dcdcdc'
         t.table_row_bg     = 'rgba(0, 0, 0, 18)'
         t.table_alt_row_bg = 'rgba(0, 0, 0, 48)'
-        t.card_bg          = 'rgba(0, 0, 0, 14)'
-        t.card_bg_inset    = 'rgba(0, 0, 0, 28)'
+        t.card_bg          = t.surface_panel
+        t.card_bg_inset    = t.surface_canvas
         t.table_row_hover  = 'rgba(255, 255, 255, 10)'
         t.table_column_divider = 'rgba(255, 255, 255, 10)'
         t.nav_group_divider    = 'rgba(255, 255, 255, 34)'
-        t.section_border       = 'rgba(255, 255, 255, 18)'
+        t.section_border       = t.border_subtle
         t.tab_selected_bg      = t.button_bg
         t.tab_hover_bg         = t.button_hover
 
@@ -833,10 +956,15 @@ else:
     # losing user-overridden field values.
     _existing = getattr(_bi, _KEY)
     _defaults = Theme()
+    _added = False
     for _f in fields(_defaults):
         if not hasattr(_existing, _f.name):
             setattr(_existing, _f.name, getattr(_defaults, _f.name))
+            _added = True
     _existing.__class__ = Theme
+    if _added:
+        _existing._last_native_fingerprint = None
+        _derive_native_tokens(_existing)
 theme: Theme = getattr(_bi, _KEY)
 
 _QSS_KEY = '_SoulAssetBrowser_active_qss'

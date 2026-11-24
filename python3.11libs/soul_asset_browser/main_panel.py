@@ -3190,6 +3190,10 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         toolbar.addLayout(size_tools)
         toolbar.addLayout(utility_tools)
 
+        for _w in (self._btn_filter, self._btn_favorites, self._btn_reload,
+                   self._btn_browse, self._btn_flat, self._btn_view):
+            _w.setStyleSheet(theme.toolbar_btn_style())
+        self._register_theme_restyle('browse_toolbar_btns', self._restyle_browse_toolbar_btns)
         for _w in (self._search,
                    self._btn_filter, self._btn_favorites, self._btn_reload,
                    self._btn_browse, self._btn_flat, self._btn_view):
@@ -8610,6 +8614,17 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             if btn is not None:
                 btn.setStyleSheet(theme.secondary_btn_style())
 
+    def _restyle_browse_toolbar_btns(self):
+        css = theme.toolbar_btn_style()
+        for btn in (getattr(self, '_btn_filter', None),
+                    getattr(self, '_btn_favorites', None),
+                    getattr(self, '_btn_reload', None),
+                    getattr(self, '_btn_browse', None),
+                    getattr(self, '_btn_flat', None),
+                    getattr(self, '_btn_view', None)):
+            if btn is not None:
+                self._restyle_widget(btn, css)
+
     def _restyle_tag_popup(self):
         self._tag_completer.popup().setStyleSheet(
             _hou_styled(theme.tag_completer_popup_style(self.fontMetrics().height())))
@@ -8619,13 +8634,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         re-style per-widget setStyleSheet sites, and repaint painters."""
         self._load_theme_only(name)
 
-        # Panel-root QSS with theme variables for encapsulation
-        full_qss = (
-            f'QWidget#SoulAssetBrowserPanel, QWidget#SoulBrowserContent {{'
-            f' background-color: {theme.window_bg};'
-            f' color: {theme.text_primary};'
-            f'}}'
-        )
+        # Panel-root QSS: SoulStory chrome (scrollbars, sliders, inputs) driven by live Houdini palette
+        full_qss = theme.panel_chrome_qss()
         from .theme import set_active_theme_qss
         set_active_theme_qss('')  # standalone soul_tools dialogs (Relink/Collect) read this
         outer = self.parent()

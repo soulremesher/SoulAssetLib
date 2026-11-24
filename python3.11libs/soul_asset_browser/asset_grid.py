@@ -432,20 +432,27 @@ def _make_badge_bg() -> 'QBrush':
     return QBrush(c)
 
 
-_BADGE_BG       = _make_badge_bg()
-_BADGE_FG       = QColor(theme.text_on_dark)
-_SYNC_DOT       = QColor(theme.sync_synced_bg)
-_SYNC_REMOTE    = QColor(theme.sync_remote_bg)
-_SYNC_OFFLINE   = QColor(theme.sync_offline_bg)
-_SYNC_GLYPH     = QColor(theme.sync_glyph)
-_SYNC_DOT_RING  = QColor(theme.badge_outline)
-_WELL_SLOT      = None   # resolved in _refresh_theme, which runs before the first paint
+_BADGE_BG           = _make_badge_bg()
+_BADGE_FG           = QColor(theme.text_on_dark)
+_SYNC_DOT           = QColor(theme.sync_synced_bg)
+_SYNC_REMOTE        = QColor(theme.sync_remote_bg)
+_SYNC_OFFLINE       = QColor(theme.sync_offline_bg)
+_SYNC_GLYPH         = QColor(theme.sync_glyph)
+_SYNC_DOT_RING      = QColor(theme.badge_outline)
+_WELL_SLOT          = None   # resolved in _refresh_theme, which runs before the first paint
+_CARD_BORDER_COL    = theme_qcolor(theme.border_subtle)
+_CARD_HOVER_COL     = theme_qcolor(theme.border_strong)
+_CARD_BORDER_PEN    = QPen(_CARD_BORDER_COL, 1)
+_CARD_BAND_DIV_PEN  = QPen(_CARD_BORDER_COL, 1)
+_CARD_SEL_PEN       = QPen(theme_qcolor(theme.accent), 1.5)
+_CARD_SEL_BAND_BRUSH = QBrush(theme_qcolor(theme.accent_soft))
 
 
 def _refresh_theme():
-    """Re-derive module-level cached colours after a theme switch."""
+    """Re-derive module-level cached colours & paint primitives after a theme switch."""
     global _BADGE_BG, _BADGE_FG, _SYNC_DOT, _SYNC_DOT_RING, _SYNC_REMOTE, _SYNC_OFFLINE, _SYNC_GLYPH
-    global _WELL_SLOT
+    global _WELL_SLOT, _CARD_RADIUS
+    global _CARD_BORDER_COL, _CARD_HOVER_COL, _CARD_BORDER_PEN, _CARD_BAND_DIV_PEN, _CARD_SEL_PEN, _CARD_SEL_BAND_BRUSH
     _BADGE_BG = _make_badge_bg()
     _BADGE_FG = QColor(theme.text_on_dark)
     _SYNC_DOT = QColor(theme.sync_synced_bg)
@@ -454,6 +461,13 @@ def _refresh_theme():
     _SYNC_GLYPH = QColor(theme.sync_glyph)
     _SYNC_DOT_RING = QColor(theme.badge_outline)
     _WELL_SLOT = _resolve_well_slot()
+    _CARD_RADIUS = theme.card_radius
+    _CARD_BORDER_COL = theme_qcolor(theme.border_subtle)
+    _CARD_HOVER_COL = theme_qcolor(theme.border_strong)
+    _CARD_BORDER_PEN = QPen(_CARD_BORDER_COL, 1)
+    _CARD_BAND_DIV_PEN = QPen(_CARD_BORDER_COL, 1)
+    _CARD_SEL_PEN = QPen(theme_qcolor(theme.accent), 1.5)
+    _CARD_SEL_BAND_BRUSH = QBrush(theme_qcolor(theme.accent_soft))
 
 
 def _resolve_drag_path(entry: AssetEntry) -> str:
@@ -1707,20 +1721,18 @@ class ThumbnailDelegate(QStyledItemDelegate):
         # relative to the well.
         well = (_well_color(option.widget) if option.widget is not None
                 else option.palette.base().color())
-        # Selection fill is the table_row_selected token, not palette.highlight
-        # — a skin's accent must recolor it (raw palette bleeds Houdini's);
-        # the default theme derives the token from the live palette on H22+.
-        card_bg = (theme_qcolor(theme.table_row_selected) if is_selected
-                   else well.lighter(120))
+        card_bg = well.lighter(120)
         painter.setPen(_NO_PEN)
         painter.setBrush(QBrush(card_bg))
         painter.drawRoundedRect(QRectF(rect), _CARD_RADIUS, _CARD_RADIUS)
 
-        if not is_selected:
-            band_rect = QRect(rect.left(), rect.top() + self._thumb_size,
-                              self._thumb_size, rect.height() - self._thumb_size)
-            painter.setBrush(QBrush(well.lighter(theme.card_band_factor)))
-            painter.drawRect(band_rect)
+        band_rect = QRect(rect.left(), rect.top() + self._thumb_size,
+                          self._thumb_size, rect.height() - self._thumb_size)
+        painter.setBrush(_CARD_SEL_BAND_BRUSH if is_selected else QBrush(well.lighter(theme.card_band_factor)))
+        painter.drawRect(band_rect)
+        painter.setPen(_CARD_BAND_DIV_PEN)
+        painter.drawLine(rect.left(), rect.top() + self._thumb_size, rect.right(), rect.top() + self._thumb_size)
+        painter.setPen(_NO_PEN)
 
         icon_rect = QRect(rect.left(), rect.top(), self._thumb_size, self._thumb_size)
         entry = index.data(_USER_ROLE)
@@ -1820,11 +1832,7 @@ class ThumbnailDelegate(QStyledItemDelegate):
 
         fm = option.fontMetrics
         raw_text = index.data(_DISP_ROLE) or ''
-        # Selection text is text_on_accent, never palette.HighlightedText —
-        # pre-22 Houdini resolves the latter to black on the orange selection
-        # wash (UI_SYSTEM §7); on H22+ the token derives from that role.
-        text_color = (QColor(theme.text_on_accent) if is_selected
-                      else QColor(theme.text_muted) if locked
+        text_color = (QColor(theme.text_muted) if locked
                       else option.palette.text().color())
 
         # Metric-aware: option.font is pixel-sized in Houdini (pointSize()==-1),
@@ -1909,21 +1917,20 @@ class ThumbnailDelegate(QStyledItemDelegate):
                 painter.drawText(QRect(cx - box // 2, cy - box // 2, box, box),
                                  _ALIGN_HC | _ALIGN_VC, label)
 
-        border_color = QColor(theme.border_subtle)
-        border_width = 1
         if is_selected:
-            border_color = QColor(theme.accent)
-            border_width = 1.5
+            painter.setPen(_CARD_SEL_PEN)
         elif hover_t > 0.0:
-            hover_col = QColor(theme.border_hover)
-            base_col = QColor(theme.border_subtle)
-            border_color = QColor(
-                int(base_col.red() + (hover_col.red() - base_col.red()) * hover_t),
-                int(base_col.green() + (hover_col.green() - base_col.green()) * hover_t),
-                int(base_col.blue() + (hover_col.blue() - base_col.blue()) * hover_t),
+            r0, g0, b0, a0 = _CARD_BORDER_COL.red(), _CARD_BORDER_COL.green(), _CARD_BORDER_COL.blue(), _CARD_BORDER_COL.alpha()
+            r1, g1, b1, a1 = _CARD_HOVER_COL.red(), _CARD_HOVER_COL.green(), _CARD_HOVER_COL.blue(), _CARD_HOVER_COL.alpha()
+            hover_border = QColor(
+                int(r0 + (r1 - r0) * hover_t),
+                int(g0 + (g1 - g0) * hover_t),
+                int(b0 + (b1 - b0) * hover_t),
+                int(a0 + (a1 - a0) * hover_t),
             )
-            border_width = 1.0 + 0.5 * hover_t
-        painter.setPen(QPen(border_color, border_width))
+            painter.setPen(QPen(hover_border, 1.0 + 0.5 * hover_t))
+        else:
+            painter.setPen(_CARD_BORDER_PEN)
         painter.setBrush(_NO_BRUSH)
         painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5),
                                 _CARD_RADIUS, _CARD_RADIUS)

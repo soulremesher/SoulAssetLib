@@ -243,6 +243,9 @@ class AssetNavTree(QTreeWidget):
             item.setText(_COL_COUNT, text)
             item.setTextAlignment(_COL_COUNT, _ALIGN_R)
             item.setForeground(_COL_COUNT, self._muted_brush)
+            cfont = QFont(item.font(_COL_COUNT))
+            cfont.setFamily(theme.code_font_family)
+            item.setFont(_COL_COUNT, cfont)
             if len(text) > len(self._widest_count_text):
                 self._widest_count_text = text
         depth = 0
@@ -1170,18 +1173,14 @@ class AssetNavTree(QTreeWidget):
         super().clear()
 
     def _selection_style(self) -> str:
-        """Full-strength selection for the H22+ new UI, whose QStyle paints Qt
-        item-view selection as an opaque pale wash — far weaker than Houdini's
-        own panes (UI_SYSTEM §18). palette() refs track live theme edits; the
-        hover wash is restated because the qss engages QStyleSheetStyle.
-        Default theme only (_native_chrome) — a widget-level rule would beat a
-        skin bundle's own QTreeView selection rules in its panel-root qss."""
+        """SoulStory-aligned inset hover/selection pills synced to Houdini palette."""
         if not _native_chrome():
             return ''
         return (
-            f'QTreeView::item:hover {{ background: {theme.table_row_hover}; }}'
+            f'QTreeView::item {{ border-radius: {theme.radius_sm}; padding: 2px 6px; margin: 1px 0px; border: none; }}'
+            f'QTreeView::item:hover {{ background: {theme.surface_elevated}; }}'
             'QTreeView::item:selected, QTreeView::item:selected:hover {'
-            ' background: palette(highlight); color: palette(highlighted-text); }'
+            f' background: {theme.accent_soft}; color: {theme.text_primary}; }}'
         )
 
     def _set_drop_highlight(self, active: bool):
