@@ -15,7 +15,7 @@ except ImportError:
     _QT6 = False
 
 from . import polyhaven as ph
-from .theme import theme, active_theme_qss
+from .theme import theme, active_theme_qss, _derive_native_tokens
 from .ui_helpers import micro_hdr, sep, scaled_font
 from soul_ui_theme import theme_qcolor
 
@@ -421,13 +421,43 @@ class _PolyHavenThumbLoader(QtCore.QObject):
 
 
 class _CategoryRowDelegate(QtWidgets.QStyledItemDelegate):
-    """Matches SoulAssetLib AssetNavTree row density."""
+    """Matches SoulAssetLib AssetNavTree row density and unified contrast."""
 
     def sizeHint(self, option, index):
         s = super().sizeHint(option, index)
         row_h = theme.nav_lib_row_h if not index.parent().isValid() else theme.nav_row_h
         s.setHeight(max(s.height(), row_h))
         return s
+
+    def paint(self, painter, option, index):
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        tree = self.parent()
+        is_sel = bool(option.state & _STATE_SEL)
+        if isinstance(tree, QtWidgets.QTreeWidget) and not is_sel:
+            sm = tree.selectionModel()
+            if sm is not None:
+                is_sel = sm.isRowSelected(index.row(), index.parent())
+        if is_sel:
+            tc = getattr(theme, 'text_on_accent_soft', theme.text_primary)
+        elif index.column() == 1:
+            tc = theme.text_muted
+        else:
+            tc = theme.text_primary
+        painter.save()
+        r = QtCore.QRect(opt.rect).adjusted(4, 0, -6, 0)
+        if opt.icon is not None and not opt.icon.isNull() and index.column() == 0:
+            ico_sz = 16
+            iy = r.center().y() - ico_sz // 2
+            opt.icon.paint(painter, r.left(), iy, ico_sz, ico_sz)
+            r.setLeft(r.left() + ico_sz + 5)
+        if opt.text:
+            painter.setFont(opt.font)
+            painter.setPen(theme_qcolor(tc))
+            align = _ALIGN_R if index.column() == 1 else _ALIGN_L
+            elided = painter.fontMetrics().elidedText(opt.text, _ELIDE_R, max(0, r.width()))
+            painter.drawText(r, align, elided)
+        painter.restore()
 
 
 class CategoryTreeWidget(QtWidgets.QTreeWidget):
@@ -459,10 +489,17 @@ class CategoryTreeWidget(QtWidgets.QTreeWidget):
             hdr.setSectionResizeMode(self._COL_NAME, QtWidgets.QHeaderView.Stretch)
             hdr.setSectionResizeMode(self._COL_COUNT, QtWidgets.QHeaderView.Fixed)
         self.setColumnWidth(self._COL_COUNT, 52)
-        if getattr(theme, 'nav_panel_bg', None):
-            self.setStyleSheet(f'QTreeWidget {{ background: {theme.nav_panel_bg}; border: none; }}')
-        else:
-            self.setFrameShape(_NO_FRAME)
+        well = getattr(theme, 'nav_panel_bg', None) or theme.surface_canvas
+        self.setStyleSheet(
+            f'QTreeWidget {{ background: {well}; color: {theme.text_primary};'
+            f' border: 1px solid {theme.border_subtle}; border-radius: {theme.radius_lg};'
+            f' padding: 4px; outline: none; }}'
+            'QTreeView::branch, QTreeView::item { background: transparent; border: none; }'
+            'QTreeView::branch:hover, QTreeView::item:hover { background: transparent; }'
+            'QTreeView::branch:selected, QTreeView::item:selected, '
+            'QTreeView::branch:selected:hover, QTreeView::item:selected:hover '
+            '{ background: transparent; }'
+        )
 
     def size_count_column(self, widest_text: str):
         self._widest_count = widest_text or ''
@@ -488,31 +525,50 @@ class CategoryTreeWidget(QtWidgets.QTreeWidget):
         return expanded
 
     def drawRow(self, painter, option, index):
-        if not index.parent().isValid():
-            gutter = theme.nav_group_gap
-            if active_theme_qss():
-                painter.fillRect(
-                    option.rect.adjusted(0, 0, 0, gutter - option.rect.height()),
-                    theme_qcolor(theme.bg_sunken),
-                )
-            else:
-                gutter_opt = QtWidgets.QStyleOptionViewItem(option)
-                gutter_opt.state &= ~_STATE_SEL
-                prim = (QtWidgets.QStyle.PrimitiveElement.PE_PanelItemViewRow
-                        if _QT6 else QtWidgets.QStyle.PE_PanelItemViewRow)
-                self.style().drawPrimitive(prim, gutter_opt, painter, self)
-            opt = QtWidgets.QStyleOptionViewItem(option)
-            opt.rect = option.rect.adjusted(0, gutter, 0, 0)
-            super().drawRow(painter, opt, index)
-            if index.row() > 0:
-                painter.save()
-                painter.setPen(QtGui.QPen(theme_qcolor(theme.nav_group_divider), 1))
-                y = option.rect.top() + gutter // 2
-                x0 = option.rect.left() + theme.nav_indent - theme.nav_chevron_gap - 3
-                painter.drawLine(x0, y, option.rect.right(), y)
-                painter.restore()
-        else:
-            super().drawRow(painter, option, index)
+        is_root = not index.parent().isValid()
+        gutter = theme.nav_group_gap if is_root else 0
+        row_rect = option.rect.adjusted(0, gutter, 0, 0) if gutter else option.rect
+        well = getattr(theme, 'nav_panel_bg', None) or theme.surface_canvas
+        painter.fillRect(option.rect, theme_qcolor(well))
+
+        sm = self.selectionModel()
+        is_sel = bool(option.state & _STATE_SEL) or (
+            sm is not None and sm.isRowSelected(index.row(), index.parent())
+        )
+        if is_sel:
+            painter.save()
+            painter.setRenderHint(_AA, True)
+            pill = QtCore.QRectF(row_rect).adjusted(4.0, 1.5, -4.0, -1.5)
+            painter.setBrush(QtGui.QBrush(theme_qcolor(theme.accent_soft)))
+            painter.setPen(QtGui.QPen(theme_qcolor(theme.accent_border_soft), 1.0))
+            painter.drawRoundedRect(pill, 7.0, 7.0)
+            painter.restore()
+
+        col0_rect = self.visualRect(index.siblingAtColumn(0))
+        branch_w = max(0, col0_rect.left() - row_rect.left())
+        if branch_w > 0:
+            self.drawBranches(
+                painter,
+                QtCore.QRect(row_rect.left(), row_rect.top(), branch_w, row_rect.height()),
+                index,
+            )
+
+        delegate = self.itemDelegate()
+        for c in range(self.columnCount()):
+            col_idx = index.siblingAtColumn(c)
+            col_rect = self.visualRect(col_idx)
+            if col_rect.isValid() and col_rect.width() > 0:
+                cell_opt = QtWidgets.QStyleOptionViewItem(option)
+                cell_opt.rect = QtCore.QRect(col_rect.left(), row_rect.top(), col_rect.width(), row_rect.height())
+                delegate.paint(painter, cell_opt, col_idx)
+
+        if is_root and index.row() > 0:
+            painter.save()
+            painter.setPen(QtGui.QPen(theme_qcolor(theme.nav_group_divider), 1))
+            y = option.rect.top() + gutter // 2
+            x0 = option.rect.left() + theme.nav_indent - theme.nav_chevron_gap - 3
+            painter.drawLine(x0, y, option.rect.right(), y)
+            painter.restore()
 
     def drawBranches(self, painter, rect, index):
         item = self.itemFromIndex(index)
@@ -899,8 +955,11 @@ class PolyHavenCatalogGridView(QtWidgets.QListView):
         self.setDragEnabled(False)
         self.setAcceptDrops(False)
         self.setDragDropMode(_NO_DRAG_DROP)
-        if getattr(theme, 'grid_panel_bg', None):
-            self.setStyleSheet(f'QListView {{ background: {theme.grid_panel_bg}; border: none; }}')
+        well = getattr(theme, 'grid_panel_bg', None) or theme.surface_canvas
+        self.setStyleSheet(
+            f'QListView {{ background: {well}; border: 1px solid {theme.border_subtle};'
+            f' border-radius: {theme.radius_lg}; }}'
+        )
 
         self._hovered_row: int = -1
         self._hover_progress: dict = {}
@@ -1548,9 +1607,11 @@ class PolyHavenDialog(QtWidgets.QDialog):
         self._nav_hist_idx = -1
         self._nav_hist_suppress = False
 
-        qss = active_theme_qss()
-        if qss:
-            self.setStyleSheet(qss)
+        _derive_native_tokens(theme)
+        self.setObjectName('SoulThemedDialog')
+        chrome = theme.panel_chrome_qss() + (active_theme_qss() or '')
+        if chrome:
+            self.setStyleSheet(chrome)
 
         self._thumb_loader = _PolyHavenThumbLoader(self._cache_dir / 'polyhaven_thumbs', parent=self)
         self._filter_timer = QtCore.QTimer(self)

@@ -103,6 +103,7 @@ class Theme:
     text_placeholder: str = '#7a7a7a'  # input placeholder text — apply via ui_helpers.apply_placeholder_color
     text_on_dark:  str = '#fff'   # badge fg, hover washes — always-light text on a dark painter surface
     text_on_accent: str = '#111111'  # high contrast dark text on vibrant orange CTA (SoulShot)
+    text_on_accent_soft: str = '#f2f4f8'  # high contrast text on translucent accent_soft pills/rows
     tab_selected_bg: str = 'rgba(255, 255, 255, 26)'
     tab_hover_bg:    str = 'rgba(255, 255, 255, 14)'
     status_error:  str = '#e07070'  # missing-file / error state text
@@ -283,13 +284,13 @@ class Theme:
             f' background: {self.surface_canvas};'
             f' border: 1px solid {self.border_subtle};'
             f' border-radius: {self.radius_md};'
-            ' padding: 3px;'
+            ' padding: 6px;'
             ' outline: none;'
             '}'
             f'QListWidget::item {{'
             f' border-radius: {self.radius_sm};'
-            ' padding: 4px 8px;'
-            ' margin: 1px 0px;'
+            ' padding: 6px 10px;'
+            ' margin: 2px 0px;'
             ' border: 1px solid transparent;'
             f' color: {self.text_secondary};'
             '}'
@@ -300,7 +301,7 @@ class Theme:
             f'QListWidget::item:selected, QListWidget::item:selected:hover {{'
             f' background: {self.accent_soft};'
             f' border: 1px solid {self.accent_border_soft};'
-            f' color: {self.text_primary};'
+            f' color: {self.text_on_accent_soft};'
             ' font-weight: 600;'
             '}'
         )
@@ -620,7 +621,7 @@ class Theme:
     def panel_chrome_qss(self) -> str:
         """Compiled root chrome QSS: slim scrollbars, custom slider, crisp text inputs."""
         return (
-            f'QWidget#SoulAssetBrowserPanel, QWidget#SoulBrowserContent {{'
+            f'QWidget#SoulAssetBrowserPanel, QWidget#SoulBrowserContent, QDialog#SoulThemedDialog {{'
             f' background-color: {self.window_bg};'
             f' color: {self.text_primary};'
             f'}}'
@@ -684,6 +685,7 @@ class Theme:
             f' border: 1px solid {self.border_field};'
             f' border-radius: {self.radius_md};'
             f' background-color: {self.surface_canvas};'
+            f' color: {self.text_primary};'
             ' padding: 3px 8px;'
             '}'
             'QLineEdit:focus {'
@@ -836,6 +838,69 @@ def _native_chrome() -> bool:
     return _new_ui_active() and not active_theme_qss()
 
 
+def _srgb_channel(v: int) -> float:
+    c = v / 255.0
+    return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _rel_luminance(c) -> float:
+    return (
+        0.2126 * _srgb_channel(c.red())
+        + 0.7152 * _srgb_channel(c.green())
+        + 0.0722 * _srgb_channel(c.blue())
+    )
+
+
+def _contrast_ratio(c1, c2) -> float:
+    l1 = _rel_luminance(c1)
+    l2 = _rel_luminance(c2)
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _blend_over(fg, bg):
+    a = fg.alphaF()
+    inv = 1.0 - a
+    return type(bg)(
+        int(round(fg.red() * a + bg.red() * inv)),
+        int(round(fg.green() * a + bg.green() * inv)),
+        int(round(fg.blue() * a + bg.blue() * inv)),
+        255,
+    )
+
+
+def _pick_contrast_text(preferred, bg_or_bgs, min_ratio: float = 4.5,
+                        light_hex: str = '#f2f4f8', dark_hex: str = '#111318') -> str:
+    bgs = list(bg_or_bgs) if isinstance(bg_or_bgs, (list, tuple)) else [bg_or_bgs]
+    bgs = [b for b in bgs if b is not None and b.isValid()]
+    if not bgs:
+        return preferred.name() if preferred is not None and preferred.isValid() else light_hex
+    if preferred is not None and preferred.isValid():
+        if min(_contrast_ratio(preferred, b) for b in bgs) >= min_ratio:
+            return preferred.name()
+    qcolor_cls = type(bgs[0])
+    light_c = qcolor_cls(light_hex)
+    dark_c = qcolor_cls(dark_hex)
+    light_min = min(_contrast_ratio(light_c, b) for b in bgs)
+    dark_min = min(_contrast_ratio(dark_c, b) for b in bgs)
+    return light_hex if light_min >= dark_min else dark_hex
+
+
+def _mix_with_min_contrast(fg, bg_or_bgs, alpha: float, min_ratio: float) -> str:
+    bgs = list(bg_or_bgs) if isinstance(bg_or_bgs, (list, tuple)) else [bg_or_bgs]
+    bgs = [b for b in bgs if b is not None and b.isValid()]
+    if not bgs:
+        return fg.name()
+    qcolor_cls = type(fg)
+    a = alpha
+    while a <= 1.0:
+        cand = _blend_over(qcolor_cls(fg.red(), fg.green(), fg.blue(), int(round(a * 255))), bgs[0])
+        if min(_contrast_ratio(cand, b) for b in bgs) >= min_ratio:
+            return cand.name()
+        a += 0.1
+    return fg.name()
+
+
 def _derive_native_tokens(t: 'Theme') -> None:
     """Retarget theme tokens to the live Qt palette. The new UI's themes are
     user-editable at runtime (Edit > Color Theme); this derives colors from the
@@ -911,8 +976,8 @@ def _derive_native_tokens(t: 'Theme') -> None:
     t.button_bg        = btn.name()
     t.button_hover     = btn.lighter(115).name() if not is_light else btn.darker(108).name()
     t.button_pressed   = btn.darker(115).name() if not is_light else btn.darker(118).name()
-    t.text_primary     = text.name()
-    t.text_secondary   = win_text.name()
+    t.text_primary     = _pick_contrast_text(text, (panel_c := QColor(t.surface_panel), canvas_c := QColor(t.surface_canvas)), 4.5)
+    t.text_secondary   = _pick_contrast_text(win_text, (panel_c, canvas_c), 4.5)
     t.border_subtle    = 'rgba(255, 255, 255, 24)' if not is_light else 'rgba(0, 0, 0, 28)'
     t.border_strong    = 'rgba(255, 255, 255, 48)' if not is_light else 'rgba(0, 0, 0, 56)'
     t.border_field     = t.border_subtle
@@ -920,20 +985,25 @@ def _derive_native_tokens(t: 'Theme') -> None:
     t.border_hover     = hl.name() if hl.isValid() else (win.lighter(130).name() if not is_light else win.darker(160).name())
     t.bg_sunken        = t.surface_canvas
 
-    hl_name = hl.name() if hl.isValid() else '#ea8200'
+    hl_c = hl if hl.isValid() else QColor('#ea8200')
+    hl_name = hl_c.name()
+    soft_alpha = 72 if not is_light else 56
+    border_soft_alpha = 155 if not is_light else 140
     t.accent             = hl_name
-    t.accent_hover       = hl.lighter(112).name() if hl.isValid() else '#f59e0b'
-    t.accent_pressed     = hl.darker(125).name() if hl.isValid() else '#c26a00'
-    t.accent_border      = hl.lighter(125).name() if hl.isValid() else '#ea8200'
-    t.accent_disabled    = hl.darker(190).name() if hl.isValid() else '#5c3800'
-    t.accent_soft        = f'rgba({hl.red()}, {hl.green()}, {hl.blue()}, {38 if not is_light else 30})'
-    t.accent_border_soft = f'rgba({hl.red()}, {hl.green()}, {hl.blue()}, {115 if not is_light else 105})'
-    if hl.lightnessF() > 0.45 or hl_name.lower() in ('#ea8200', '#f59e0b', '#b36600', '#ff6b00'):
-        t.text_on_accent = '#111111'
-    else:
-        t.text_on_accent = pal.color(QPalette.ColorRole.HighlightedText).name() if pal.color(QPalette.ColorRole.HighlightedText).isValid() else '#ffffff'
+    t.accent_hover       = hl_c.lighter(112).name()
+    t.accent_pressed     = hl_c.darker(125).name()
+    t.accent_border      = hl_c.lighter(125).name()
+    t.accent_disabled    = hl_c.darker(190).name()
+    t.accent_soft        = f'rgba({hl_c.red()}, {hl_c.green()}, {hl_c.blue()}, {soft_alpha})'
+    t.accent_border_soft = f'rgba({hl_c.red()}, {hl_c.green()}, {hl_c.blue()}, {border_soft_alpha})'
+
+    hl_text_pref = pal.color(QPalette.ColorRole.HighlightedText)
+    t.text_on_accent = _pick_contrast_text(hl_text_pref, hl_c, 4.5, light_hex='#ffffff', dark_hex='#111318')
+    accent_soft_comp = _blend_over(QColor(hl_c.red(), hl_c.green(), hl_c.blue(), soft_alpha), canvas_c)
+    t.text_on_accent_soft = _pick_contrast_text(QColor(t.text_primary), accent_soft_comp, 4.5, light_hex='#f2f4f8', dark_hex='#111318')
+
     t.drop_indicator  = hl_name
-    t.drop_indicator_drag_bg = f'rgba({hl.red()}, {hl.green()}, {hl.blue()}, 50)'
+    t.drop_indicator_drag_bg = f'rgba({hl_c.red()}, {hl_c.green()}, {hl_c.blue()}, 56)'
     t.menu_hover_bg     = hl_name
     t.menu_selected_bg  = hl_name
     t.table_row_selected = hl_name
@@ -941,28 +1011,27 @@ def _derive_native_tokens(t: 'Theme') -> None:
     t.menu_header_bg  = win.darker(110).name() if not is_light else win.lighter(105).name()
     t.houdini_orange  = hl_name
 
+    primary_c = QColor(t.text_primary)
+    dis_pref = pal.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
+    t.text_muted       = _mix_with_min_contrast(primary_c, (panel_c, canvas_c), 0.65, 3.2)
+    t.text_faint       = _mix_with_min_contrast(primary_c, (panel_c, canvas_c), 0.50, 2.5)
+    t.text_placeholder = _mix_with_min_contrast(primary_c, canvas_c, 0.50, 2.5)
+    t.text_disabled    = _pick_contrast_text(dis_pref, panel_c, 2.2) if not is_light else dis_pref.name()
+
     if is_light:
-        t.text_muted       = text.lighter(170).name()
-        t.text_faint       = text.lighter(210).name()
-        t.text_placeholder = text.lighter(220).name()
-        t.text_disabled    = pal.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
-        t.icon_fallback_fg = text.lighter(170).name()
-        t.table_row_bg     = 'rgba(0, 0, 0, 30)'
-        t.table_alt_row_bg = 'rgba(0, 0, 0, 80)'
+        t.icon_fallback_fg = t.text_muted
+        t.table_row_bg     = 'rgba(0, 0, 0, 14)'
+        t.table_alt_row_bg = 'rgba(0, 0, 0, 32)'
         t.card_bg          = t.surface_panel
         t.card_bg_inset    = t.surface_canvas
-        t.table_row_hover  = 'rgba(0, 0, 0, 40)'
-        t.table_column_divider = 'rgba(0, 0, 0, 50)'
-        t.nav_group_divider    = 'rgba(0, 0, 0, 120)'
+        t.table_row_hover  = 'rgba(0, 0, 0, 24)'
+        t.table_column_divider = 'rgba(0, 0, 0, 36)'
+        t.nav_group_divider    = 'rgba(0, 0, 0, 90)'
         t.section_border       = t.border_subtle
         t.tab_selected_bg      = t.button_bg
         t.tab_hover_bg         = t.button_hover
     else:
-        t.text_muted       = QColor(text).darker(130).name()
-        t.text_faint       = QColor(text).darker(160).name()
-        t.text_placeholder = QColor(text).darker(150).name()
-        t.text_disabled    = pal.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
-        t.icon_fallback_fg = '#dcdcdc'
+        t.icon_fallback_fg = t.text_primary
         t.table_row_bg     = 'rgba(0, 0, 0, 18)'
         t.table_alt_row_bg = 'rgba(0, 0, 0, 48)'
         t.card_bg          = t.surface_panel

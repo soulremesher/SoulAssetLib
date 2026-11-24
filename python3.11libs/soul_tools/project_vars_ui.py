@@ -235,33 +235,50 @@ class _DeletableTableWidget(QtWidgets.QTableWidget):
 
 
 class ProjectVarsWidget(QtWidgets.QWidget):
-    """Embeddable Widget for Project Variables and File Link Manager."""
+    """Embeddable Widget for Project Variables and File Link Manager.
 
-    def __init__(self, parent=None):
+    mode:
+      - 'both': nested sub-tabs ('Variables' + 'File Linker') for standalone dialogs.
+      - 'vars': Project Variables page only (no nested QTabWidget).
+      - 'links': File Linker page only (no nested QTabWidget).
+    """
+
+    def __init__(self, parent=None, mode: str = 'both'):
         super().__init__(parent)
+        self._mode = mode
         self._all_file_refs: List[SceneFileReference] = []
 
         main_layout = QtWidgets.QVBoxLayout(self)
         main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(10)
 
-        # Sub Tab Widget
-        self.tabs = QtWidgets.QTabWidget()
-        main_layout.addWidget(self.tabs, 1)
+        self.tabs: Optional[QtWidgets.QTabWidget] = None
+        if mode == 'both':
+            self.tabs = QtWidgets.QTabWidget()
+            main_layout.addWidget(self.tabs, 1)
 
-        # Tab 1: Project Variables
-        self.tab_vars = QtWidgets.QWidget()
-        self._build_vars_tab()
-        self.tabs.addTab(self.tab_vars, 'Variables')
+            self.tab_vars = QtWidgets.QWidget()
+            self._build_vars_tab()
+            self.tabs.addTab(self.tab_vars, 'Variables')
 
-        # Tab 2: File Linker
-        self.tab_links = QtWidgets.QWidget()
-        self._build_links_tab()
-        self.tabs.addTab(self.tab_links, 'File Linker')
+            self.tab_links = QtWidgets.QWidget()
+            self._build_links_tab()
+            self.tabs.addTab(self.tab_links, 'File Linker')
+        elif mode == 'vars':
+            self.tab_vars = QtWidgets.QWidget(self)
+            self._build_vars_tab(flat=True)
+            main_layout.addWidget(self.tab_vars, 1)
+        elif mode == 'links':
+            self.tab_links = QtWidgets.QWidget(self)
+            self._build_links_tab(flat=True)
+            main_layout.addWidget(self.tab_links, 1)
+        else:
+            raise ValueError(f'Unknown ProjectVarsWidget mode: {mode!r}')
 
         # Initial load and styling
         self.restyle_theme()
-        self.refresh_variables()
+        if hasattr(self, 'vars_table'):
+            self.refresh_variables()
 
     def restyle_theme(self):
         """Update all widgets, tabs, buttons, icons, and tables to match active Houdini theme."""
@@ -272,86 +289,88 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         except ImportError:
             return
 
-        tab_css = theme.tab_bar_style()
-        if self.tabs.styleSheet() != tab_css:
-            self.tabs.setStyleSheet(tab_css)
+        if self.tabs is not None:
+            tab_css = theme.tab_bar_style()
+            if self.tabs.styleSheet() != tab_css:
+                self.tabs.setStyleSheet(tab_css)
 
         p_style = theme.primary_btn_style()
         s_style = theme.secondary_btn_style()
-
-        # Tab 1 buttons
-        if self.btn_add_var.styleSheet() != p_style:
-            self.btn_add_var.setStyleSheet(p_style)
-        if self.btn_edit_var.styleSheet() != s_style:
-            self.btn_edit_var.setStyleSheet(s_style)
-        if self.btn_del_var.styleSheet() != s_style:
-            self.btn_del_var.setStyleSheet(s_style)
-        if self.btn_refresh_vars.styleSheet() != s_style:
-            self.btn_refresh_vars.setStyleSheet(s_style)
-
-        # Tab 2 buttons (File Linker) + themed vector icons
-        if self.btn_scan.styleSheet() != p_style:
-            self.btn_scan.setStyleSheet(p_style)
-        if self.btn_fix.styleSheet() != p_style:
-            self.btn_fix.setStyleSheet(p_style)
-        on_acc = getattr(theme, 'text_on_accent', '#ffffff')
-        self.btn_scan.setIcon(_make_search_icon(on_acc))
-        self.btn_fix.setIcon(_make_link_icon(on_acc))
-        self.lbl_stats.setStyleSheet(f'color: {theme.text_muted};')
-
-        # Tables styling
-        apply_table_style(self.vars_table, theme)
         h_style = table_header_style(theme)
-        if self.vars_table.horizontalHeader().styleSheet() != h_style:
-            self.vars_table.horizontalHeader().setStyleSheet(h_style)
-        apply_table_style(self.links_table, theme)
-        if self.links_table.horizontalHeader().styleSheet() != h_style:
-            self.links_table.horizontalHeader().setStyleSheet(h_style)
+
+        if hasattr(self, 'vars_table'):
+            if self.btn_add_var.styleSheet() != p_style:
+                self.btn_add_var.setStyleSheet(p_style)
+            if self.btn_edit_var.styleSheet() != s_style:
+                self.btn_edit_var.setStyleSheet(s_style)
+            if self.btn_del_var.styleSheet() != s_style:
+                self.btn_del_var.setStyleSheet(s_style)
+            if self.btn_refresh_vars.styleSheet() != s_style:
+                self.btn_refresh_vars.setStyleSheet(s_style)
+            apply_table_style(self.vars_table, theme)
+            if self.vars_table.horizontalHeader().styleSheet() != h_style:
+                self.vars_table.horizontalHeader().setStyleSheet(h_style)
+
+        if hasattr(self, 'links_table'):
+            if self.btn_scan.styleSheet() != p_style:
+                self.btn_scan.setStyleSheet(p_style)
+            if self.btn_fix.styleSheet() != p_style:
+                self.btn_fix.setStyleSheet(p_style)
+            on_acc = getattr(theme, 'text_on_accent', '#ffffff')
+            self.btn_scan.setIcon(_make_search_icon(on_acc))
+            self.btn_fix.setIcon(_make_link_icon(on_acc))
+            self.lbl_stats.setStyleSheet(f'color: {theme.text_muted};')
+            apply_table_style(self.links_table, theme)
+            if self.links_table.horizontalHeader().styleSheet() != h_style:
+                self.links_table.horizontalHeader().setStyleSheet(h_style)
+
         self._recolor_table_statuses()
 
     def _recolor_table_statuses(self):
         dot_ok = _make_dot_icon(theme.status_success)
         dot_err = _make_dot_icon(theme.status_error)
         dot_muted = _make_dot_icon(theme.text_muted)
-        for row in range(self.vars_table.rowCount()):
-            st = self.vars_table.item(row, 3)
-            if st is None:
-                continue
-            txt = st.text()
-            if txt == 'Valid':
-                st.setIcon(dot_ok)
-                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
-            elif txt == 'Missing':
-                st.setIcon(dot_err)
-                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
-            else:
-                st.setIcon(dot_muted)
-                st.setForeground(QtGui.QBrush(theme_qcolor(theme.text_muted)))
-        for row in range(self.links_table.rowCount()):
-            st = self.links_table.item(row, 4)
-            if st is None:
-                continue
-            if st.text() == 'Exists':
-                st.setIcon(dot_ok)
-                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
-            else:
-                st.setIcon(dot_err)
-                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
-            raw_item = self.links_table.item(row, 3)
-            ref = (self.links_table.item(row, 0).data(Qt.UserRole)
-                   if self.links_table.item(row, 0) else None)
-            if raw_item is not None and ref is not None and ref.is_absolute:
-                raw_item.setForeground(QtGui.QBrush(theme_qcolor(theme.status_warning)))
-            sug_item = self.links_table.item(row, 5)
-            if sug_item is not None and sug_item.text():
-                sug_item.setForeground(QtGui.QBrush(theme_qcolor(theme.accent_border)))
+        if hasattr(self, 'vars_table'):
+            for row in range(self.vars_table.rowCount()):
+                st = self.vars_table.item(row, 3)
+                if st is None:
+                    continue
+                txt = st.text()
+                if txt == 'Valid':
+                    st.setIcon(dot_ok)
+                    st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
+                elif txt == 'Missing':
+                    st.setIcon(dot_err)
+                    st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
+                else:
+                    st.setIcon(dot_muted)
+                    st.setForeground(QtGui.QBrush(theme_qcolor(theme.text_muted)))
+        if hasattr(self, 'links_table'):
+            for row in range(self.links_table.rowCount()):
+                st = self.links_table.item(row, 4)
+                if st is None:
+                    continue
+                if st.text() == 'Exists':
+                    st.setIcon(dot_ok)
+                    st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
+                else:
+                    st.setIcon(dot_err)
+                    st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
+                raw_item = self.links_table.item(row, 3)
+                ref = (self.links_table.item(row, 0).data(Qt.UserRole)
+                       if self.links_table.item(row, 0) else None)
+                if raw_item is not None and ref is not None and ref.is_absolute:
+                    raw_item.setForeground(QtGui.QBrush(theme_qcolor(theme.status_warning)))
+                sug_item = self.links_table.item(row, 5)
+                if sug_item is not None and sug_item.text():
+                    sug_item.setForeground(QtGui.QBrush(theme_qcolor(theme.accent_border)))
 
     # -------------------------------------------------------------------------
     # TAB 1: Project Variables
     # -------------------------------------------------------------------------
-    def _build_vars_tab(self):
+    def _build_vars_tab(self, flat: bool = False):
         layout = QtWidgets.QVBoxLayout(self.tab_vars)
-        layout.setContentsMargins(6, 10, 6, 6)
+        layout.setContentsMargins(0, 4, 0, 0) if flat else layout.setContentsMargins(6, 10, 6, 6)
         layout.setSpacing(10)
 
         # Table
@@ -401,6 +420,8 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         layout.addLayout(btn_bar)
 
     def refresh_variables(self):
+        if not hasattr(self, 'vars_table'):
+            return
         variables = project_vars.get_project_variables()
         self.vars_table.setRowCount(len(variables))
         dot_ok = _make_dot_icon(theme.status_success)
@@ -488,9 +509,9 @@ class ProjectVarsWidget(QtWidgets.QWidget):
     # -------------------------------------------------------------------------
     # TAB 2: File Linker
     # -------------------------------------------------------------------------
-    def _build_links_tab(self):
+    def _build_links_tab(self, flat: bool = False):
         layout = QtWidgets.QVBoxLayout(self.tab_links)
-        layout.setContentsMargins(6, 10, 6, 6)
+        layout.setContentsMargins(0, 4, 0, 0) if flat else layout.setContentsMargins(6, 10, 6, 6)
         layout.setSpacing(10)
 
         # Filter bar
@@ -798,15 +819,23 @@ class ProjectVarsDialog(QtWidgets.QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName('SoulThemedDialog')
         self.setWindowTitle('SoulAssetLib — Project Variables & File Link Manager')
         self.resize(1120, 700)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
+        try:
+            from soul_asset_browser.theme import theme as _ab_theme, active_theme_qss
+            chrome = _ab_theme.panel_chrome_qss() + (active_theme_qss() or '')
+            if chrome:
+                self.setStyleSheet(chrome)
+        except Exception:
+            pass
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.widget = ProjectVarsWidget(self)
+        self.widget = ProjectVarsWidget(self, mode='both')
         layout.addWidget(self.widget)
 
         # Bottom close button
@@ -814,6 +843,7 @@ class ProjectVarsDialog(QtWidgets.QDialog):
         bottom_row.setContentsMargins(14, 0, 14, 12)
         bottom_row.addStretch()
         self.btn_close = QtWidgets.QPushButton('Close')
+        self.btn_close.setStyleSheet(theme.secondary_btn_style())
         self.btn_close.setFixedWidth(100)
         self.btn_close.clicked.connect(self.close)
         bottom_row.addWidget(self.btn_close)
@@ -844,18 +874,23 @@ def show(tab_index: int = 0) -> QtWidgets.QWidget:
     Otherwise opens the floating ProjectVarsDialog."""
     global _DIALOG_INSTANCE
 
-    # If SoulAssetBrowser panel is open in Houdini, switch to its Project Variables tab
+    # If SoulAssetBrowser panel is open in Houdini, focus the matching top-level tab
     if hou is not None:
         try:
             panel = getattr(hou.session, 'soul_asset_browser_panel', None)
-            if panel is not None and hasattr(panel, '_tabs'):
-                for i in range(panel._tabs.count()):
-                    if 'Variable' in panel._tabs.tabText(i):
-                        panel._tabs.setCurrentIndex(i)
-                        if hasattr(panel, '_project_vars_widget'):
-                            panel._project_vars_widget.tabs.setCurrentIndex(tab_index)
-                            panel._project_vars_widget.refresh_variables()
-                            return panel._project_vars_widget
+            host = getattr(panel, '_content', None) or panel
+            if host is not None and hasattr(host, '_tabs'):
+                target_kw = 'File Linker' if tab_index == 1 else 'Variable'
+                for i in range(host._tabs.count()):
+                    if target_kw in host._tabs.tabText(i):
+                        host._tabs.setCurrentIndex(i)
+                        if tab_index == 1 and hasattr(host, '_file_linker_widget'):
+                            return host._file_linker_widget
+                        if hasattr(host, '_project_vars_widget'):
+                            if host._project_vars_widget.tabs is not None:
+                                host._project_vars_widget.tabs.setCurrentIndex(tab_index)
+                            host._project_vars_widget.refresh_variables()
+                            return host._project_vars_widget
         except Exception:
             pass
 

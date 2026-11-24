@@ -26,7 +26,11 @@ class TestPreferencesTabSimplification(unittest.TestCase):
     def test_preferences_sections(self):
         """Preferences tab must NOT contain Import or USD sections in the UI.
         Networks must be the first section."""
-        prefs_widget = self.content._tabs.widget(3)
+        prefs_idx = next(
+            i for i in range(self.content._tabs.count())
+            if self.content._tabs.tabText(i) == 'Preferences'
+        )
+        prefs_widget = self.content._tabs.widget(prefs_idx)
         self.assertIsNotNone(prefs_widget)
 
         # Inspect all section header QLabels inside the preferences tab

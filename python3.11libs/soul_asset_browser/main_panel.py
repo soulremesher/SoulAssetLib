@@ -801,24 +801,22 @@ class _ElidePathDelegate(QStyledItemDelegate):
         # Draw background/selection only — blank the text so the style can't
         # re-elide it; we paint the text ourselves below for full control.
         opt.text = ''
+        _SEL = (QStyle.StateFlag.State_Selected if _PYSIDE6
+                else QStyle.State_Selected)
+        is_sel = bool(option.state & _SEL)
+        opt.state &= ~_SEL
         _CE = (QStyle.ControlElement.CE_ItemViewItem if _PYSIDE6
                else QStyle.CE_ItemViewItem)
         style.drawControl(_CE, opt, painter, opt.widget)
         if full:
             elided = opt.fontMetrics.elidedText(full, _ELIDE_R, text_rect.width())
-            _SEL = (QStyle.StateFlag.State_Selected if _PYSIDE6
-                    else QStyle.State_Selected)
             painter.save()
             if index.row() == getattr(opt.widget, '_dimmed_row', -1):
                 painter.setPen(_theme_qcolor(theme.drop_indicator_drag_text))
-            elif opt.state & _SEL:
-                # NOT palette.HighlightedText — pre-22 Houdini resolves it to
-                # black, unreadable on the translucent selection wash; the
-                # token derives from that role on H22+.
-                painter.setPen(_theme_qcolor(theme.text_on_accent))
+            elif is_sel:
+                painter.setPen(_theme_qcolor(getattr(theme, 'text_on_accent_soft', theme.text_primary)))
             else:
-                painter.setPen(opt.palette.color(
-                    QPalette.ColorRole.Text if _PYSIDE6 else QPalette.Text))
+                painter.setPen(_theme_qcolor(theme.text_primary))
             painter.drawText(text_rect, _ALIGN_VC_L, elided)
             painter.restore()
 
@@ -3001,6 +2999,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         for _builder, _label in ((self._build_browse_tab, 'Browse'),
                                  (self._build_libraries_tab, 'Libraries'),
                                  (self._build_project_vars_tab, 'Project Variables'),
+                                 (self._build_file_linker_tab, 'File Linker'),
                                  (self._build_prefs_tab, 'Preferences')):
             _t0 = profiling.now_ms() if _prof else 0.0
             self._tabs.addTab(_builder(), _label)
@@ -3020,9 +3019,18 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
                      or self._houdini_icon('BUTTONS_variable'))
         if _vars_ico and not _vars_ico.isNull():
             self._tabs.setTabIcon(2, _vars_ico)
+        try:
+            from soul_tools.project_vars_ui import _make_link_icon
+            _link_ico = _make_link_icon(theme.text_secondary)
+            self._register_theme_restyle('file_linker_tab_icon',
+                lambda: self._tabs.setTabIcon(3, _make_link_icon(theme.text_secondary)))
+        except Exception:
+            _link_ico = self._houdini_icon('BUTTONS_link') or self._houdini_icon('COMMON_file')
+        if _link_ico and not _link_ico.isNull():
+            self._tabs.setTabIcon(3, _link_ico)
         _pref_ico = self._houdini_icon('BUTTONS_gear')
         if _pref_ico and not _pref_ico.isNull():
-            self._tabs.setTabIcon(3, _pref_ico)
+            self._tabs.setTabIcon(4, _pref_ico)
 
         self._tabs.currentChanged.connect(self._on_main_tab_changed)
         root.addWidget(self._tabs)
@@ -3445,6 +3453,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._lib_table = _DroppableLibTable(0, 4)
         self._lib_table.setMouseTracking(True)
         self._lib_table.viewport().setMouseTracking(True)
+        self._lib_table.setIconSize(QSize(16, 16))
         self._lib_table.setHorizontalHeaderLabels(['', 'Name', 'Path', 'Status'])
         _apply_table_style(self._lib_table, theme)
         self._register_theme_restyle('lib_table', self._restyle_lib_table)
@@ -3549,6 +3558,13 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._insp_notes.setFrameShape(_NO_FRAME)
         self._insp_notes.document().setDocumentMargin(theme.gap_sm)
         self._insp_notes.setFixedHeight(int(fm.height() * theme.notes_edit_lines))
+        self._insp_notes.setStyleSheet(f'background: transparent; color: {theme.text_primary};')
+        self._register_theme_restyle('lib_insp_labels', lambda: (
+            _lbl_path.setStyleSheet(theme.muted_label_style()),
+            variable_label.setStyleSheet(theme.muted_label_style()),
+            _lbl_notes.setStyleSheet(theme.muted_label_style()),
+            self._insp_notes.setStyleSheet(f'background: transparent; color: {theme.text_primary};'),
+        ))
         _frm_notes = QFrame()
         _frm_notes.setStyleSheet(theme.field_frame_style())
         _frm_notes_vl = QVBoxLayout(_frm_notes)
@@ -3668,6 +3684,25 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         root.addWidget(content)
         return tab
 
+    @staticmethod
+    def _make_drag_grip_icon(color_hex: str, size: int = 16) -> QIcon:
+        """Crisp 6-dot vertical grip handle icon tinted to the active theme."""
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent if _PYSIDE6 else Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing if _PYSIDE6 else QPainter.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen if _PYSIDE6 else Qt.NoPen)
+        p.setBrush(_theme_qcolor(color_hex))
+        r = max(1.1, size * 0.085)
+        cx1 = size * 0.34
+        cx2 = size * 0.66
+        for ry in (0.24, 0.50, 0.76):
+            cy = size * ry
+            p.drawEllipse(QPointF(cx1, cy), r, r)
+            p.drawEllipse(QPointF(cx2, cy), r, r)
+        p.end()
+        return QIcon(pm)
+
     def _insert_lib_row(self, entry, row=None):
         if row is None:
             row = self._lib_table.rowCount()
@@ -3677,11 +3712,11 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
         _no_edit = Qt.ItemFlag.ItemIsEditable if _PYSIDE6 else Qt.ItemIsEditable
 
-        # Col 0: Visible drag-reorder handle
-        grip_item = QTableWidgetItem('⋮⋮')
+        # Col 0: Visible drag-reorder handle icon
+        grip_item = QTableWidgetItem('')
         grip_item.setFlags(grip_item.flags() & ~_no_edit)
         grip_item.setTextAlignment(_ALIGN_VC_C)
-        grip_item.setForeground(QColor(theme.text_muted))
+        grip_item.setIcon(self._make_drag_grip_icon(theme.text_muted))
         grip_item.setToolTip('Drag row to reorder library')
         self._lib_table.setItem(row, 0, grip_item)
 
@@ -3816,7 +3851,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         for row in range(self._lib_table.rowCount()):
             grip = self._lib_table.item(row, 0)
             if grip is not None:
-                grip.setForeground(QColor(theme.text_muted))
+                grip.setIcon(self._make_drag_grip_icon(theme.text_muted))
             item = self._lib_table.item(row, 3)
             if item is not None:
                 state = item.data(_LIB_STATUS_ROLE) or 'muted'
@@ -7783,11 +7818,13 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
     def _show_project_vars(self, tab_index: int = 0):
         try:
+            target_kw = 'File Linker' if tab_index == 1 else 'Variable'
             for i in range(self._tabs.count()):
-                if 'Variable' in self._tabs.tabText(i):
+                if target_kw in self._tabs.tabText(i):
                     self._tabs.setCurrentIndex(i)
-                    if hasattr(self, '_project_vars_widget'):
-                        self._project_vars_widget.tabs.setCurrentIndex(tab_index)
+                    if tab_index != 1 and hasattr(self, '_project_vars_widget'):
+                        if self._project_vars_widget.tabs is not None:
+                            self._project_vars_widget.tabs.setCurrentIndex(tab_index)
                         self._project_vars_widget.refresh_variables()
                     return
             from soul_tools.project_vars_ui import show
@@ -8632,6 +8669,11 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
     def _restyle_lib_table(self):
         _apply_table_style(self._lib_table, theme)
+        hdr = self._lib_table.horizontalHeader()
+        if hdr is not None:
+            h_style = _table_header_style(theme)
+            if hdr.styleSheet() != h_style:
+                hdr.setStyleSheet(h_style)
         self._recolor_lib_status_column()
 
     def _restyle_lib_buttons(self):
@@ -8694,9 +8736,18 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         tab = QWidget()
         layout = self._tab_root_layout(tab)
         from soul_tools.project_vars_ui import ProjectVarsWidget
-        self._project_vars_widget = ProjectVarsWidget(tab)
+        self._project_vars_widget = ProjectVarsWidget(tab, mode='vars')
         self._register_theme_restyle('project_vars', self._project_vars_widget.restyle_theme)
         layout.addWidget(self._project_vars_widget)
+        return tab
+
+    def _build_file_linker_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = self._tab_root_layout(tab)
+        from soul_tools.project_vars_ui import ProjectVarsWidget
+        self._file_linker_widget = ProjectVarsWidget(tab, mode='links')
+        self._register_theme_restyle('file_linker', self._file_linker_widget.restyle_theme)
+        layout.addWidget(self._file_linker_widget)
         return tab
 
     def _on_main_tab_changed(self, index: int) -> None:

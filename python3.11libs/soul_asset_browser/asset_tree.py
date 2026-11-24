@@ -12,7 +12,7 @@ try:
     from PySide6.QtWidgets import (QTreeWidget, QTreeWidgetItem, QAbstractItemView, QMenu,
                                    QApplication, QStyledItemDelegate, QHeaderView,
                                    QStyleOptionViewItem, QStyle)
-    from PySide6.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer, QPersistentModelIndex, QRectF
+    from PySide6.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer, QPersistentModelIndex, QRect, QRectF
     from PySide6.QtGui import QDrag, QFont, QBrush, QPen, QPolygonF, QPainter, QPalette
     from PySide6.QtCore import QPointF
     _PYSIDE6 = True
@@ -20,7 +20,7 @@ except ImportError:
     from PySide2.QtWidgets import (QTreeWidget, QTreeWidgetItem, QAbstractItemView, QMenu,
                                    QApplication, QStyledItemDelegate, QHeaderView,
                                    QStyleOptionViewItem, QStyle)
-    from PySide2.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer, QPersistentModelIndex, QRectF
+    from PySide2.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer, QPersistentModelIndex, QRect, QRectF
     from PySide2.QtGui import QDrag, QFont, QBrush, QPen, QPolygonF, QPainter, QPalette
     from PySide2.QtCore import QPointF
 
@@ -83,15 +83,64 @@ def _is_inside(child: str, parent: str) -> bool:
 
 
 class _NavRowDelegate(QStyledItemDelegate):
-    """Row sizing only: library rows are taller (a 'header' with a divider gutter,
-    drawn by AssetNavTree.drawRow), content rows are dense. Text, the count column,
-    and the native selection/hover wash come from the item + platform style."""
+    """Row sizing and adaptive foreground contrast for SoulStory-styled nav rows.
+    Selection and hover pills are painted once across the whole row by
+    AssetNavTree.drawRow(); this delegate strips native selection/hover fills
+    so Qt never splits a row into 3 boxes and enforces readable text contrast."""
 
     def sizeHint(self, option, index):
         s = super().sizeHint(option, index)
         row_h = theme.nav_lib_row_h if not index.parent().isValid() else theme.nav_row_h
         s.setHeight(max(s.height(), row_h))
         return s
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        _st_sel = QStyle.StateFlag.State_Selected if _PYSIDE6 else QStyle.State_Selected
+        _st_hov = QStyle.StateFlag.State_MouseOver if _PYSIDE6 else QStyle.State_MouseOver
+        tree = self.parent()
+        is_sel = bool(option.state & _st_sel)
+        is_hov = False
+        if isinstance(tree, QTreeWidget):
+            sm = tree.selectionModel()
+            if sm is not None and not is_sel:
+                is_sel = sm.isRowSelected(index.row(), index.parent())
+            hover_idx = getattr(tree, '_hover_row_index', None)
+            if hover_idx is not None and hover_idx.isValid():
+                is_hov = (hover_idx == index.siblingAtColumn(0))
+
+        _bg_role = Qt.ItemDataRole.BackgroundRole if _PYSIDE6 else Qt.BackgroundRole
+        _fg_role = Qt.ItemDataRole.ForegroundRole if _PYSIDE6 else Qt.ForegroundRole
+        _elide_r = Qt.TextElideMode.ElideRight if _PYSIDE6 else Qt.ElideRight
+        bg_data = index.data(_bg_role)
+        has_drop_bg = (isinstance(bg_data, QBrush) and bg_data.style() != (Qt.BrushStyle.NoBrush if _PYSIDE6 else Qt.NoBrush))
+        if has_drop_bg:
+            tc = getattr(theme, 'text_on_accent', '#ffffff')
+        elif is_sel:
+            tc = getattr(theme, 'text_on_accent_soft', theme.text_primary)
+        elif is_hov:
+            tc = theme.text_primary
+        elif index.column() == _COL_COUNT or index.data(_fg_role) is not None:
+            tc = theme.text_muted
+        else:
+            tc = theme.text_primary
+
+        painter.save()
+        r = QRect(opt.rect).adjusted(4, 0, -6, 0)
+        if opt.icon is not None and not opt.icon.isNull() and index.column() == _COL_NAME:
+            ico_sz = 16
+            iy = r.center().y() - ico_sz // 2
+            opt.icon.paint(painter, r.left(), iy, ico_sz, ico_sz)
+            r.setLeft(r.left() + ico_sz + 5)
+
+        if opt.text:
+            painter.setFont(opt.font)
+            painter.setPen(theme_qcolor(tc))
+            align = _ALIGN_R if index.column() == _COL_COUNT else _ALIGN_L
+            elided = painter.fontMetrics().elidedText(opt.text, _elide_r, max(0, r.width()))
+            painter.drawText(r, align, elided)
+        painter.restore()
 
 
 class AssetNavTree(QTreeWidget):
@@ -280,37 +329,35 @@ class AssetNavTree(QTreeWidget):
             self.setColumnWidth(_COL_COUNT, 0)
 
     def drawRow(self, painter, option, index):
-        """Paint each nav-tree row as a single unified pill spanning arrow, label,
-        and count column (never 3 separate boxes). Library rows also carve a top
-        gutter holding the hairline group divider."""
+        """Paint each nav-tree row directly as a single unified pill spanning
+        arrow, label, and count column. Avoids Qt/Pluto native row overpaint."""
         _st_sel = QStyle.StateFlag.State_Selected if _PYSIDE6 else QStyle.State_Selected
-        _st_hov = QStyle.StateFlag.State_MouseOver if _PYSIDE6 else QStyle.State_MouseOver
         is_root = not index.parent().isValid()
         gutter = theme.nav_group_gap if is_root else 0
         row_rect = option.rect.adjusted(0, gutter, 0, 0) if gutter else option.rect
 
-        if is_root:
-            if active_theme_qss():
-                painter.fillRect(option.rect.adjusted(0, 0, 0, gutter - option.rect.height()),
-                                 theme_qcolor(theme.bg_sunken))
-            else:
-                gutter_opt = QStyleOptionViewItem(option)
-                gutter_opt.state &= ~(_st_sel | _st_hov)
-                self.style().drawPrimitive(
-                    QStyle.PrimitiveElement.PE_PanelItemViewRow if _PYSIDE6
-                    else QStyle.PE_PanelItemViewRow,
-                    gutter_opt, painter, self)
+        painter.fillRect(option.rect, theme_qcolor(theme.nav_panel_bg or theme.surface_canvas))
 
-        is_sel = bool(option.state & _st_sel)
+        sm = self.selectionModel()
+        is_sel = bool(option.state & _st_sel) or (
+            sm is not None and sm.isRowSelected(index.row(), index.parent())
+        )
         hover_idx = getattr(self, '_hover_row_index', None)
-        is_hov = bool(hover_idx is not None and hover_idx.isValid() and hover_idx == index)
+        is_hov = bool(hover_idx is not None and hover_idx.isValid() and hover_idx == index.siblingAtColumn(0))
+        _bg_role = Qt.ItemDataRole.BackgroundRole if _PYSIDE6 else Qt.BackgroundRole
+        bg_data = index.data(_bg_role)
+        _no_brush = Qt.BrushStyle.NoBrush if _PYSIDE6 else Qt.NoBrush
+        has_drop_bg = (isinstance(bg_data, QBrush) and bg_data.style() != _no_brush)
 
-        if is_sel or is_hov:
+        if has_drop_bg or is_sel or is_hov:
             painter.save()
             _aa = QPainter.RenderHint.Antialiasing if _PYSIDE6 else QPainter.Antialiasing
             painter.setRenderHint(_aa, True)
             pill = QRectF(row_rect).adjusted(4.0, 1.5, -4.0, -1.5)
-            if is_sel:
+            if has_drop_bg:
+                painter.setBrush(bg_data)
+                painter.setPen(Qt.PenStyle.NoPen if _PYSIDE6 else Qt.NoPen)
+            elif is_sel:
                 painter.setBrush(QBrush(theme_qcolor(theme.accent_soft)))
                 painter.setPen(QPen(theme_qcolor(theme.accent_border_soft), 1.0))
             else:
@@ -319,15 +366,19 @@ class AssetNavTree(QTreeWidget):
             painter.drawRoundedRect(pill, 7.0, 7.0)
             painter.restore()
 
-        opt = QStyleOptionViewItem(option)
-        opt.rect = row_rect
-        opt.state &= ~(_st_sel | _st_hov)
-        if is_sel or is_hov:
-            _CR = QPalette.ColorRole if _PYSIDE6 else QPalette
-            tc = theme_qcolor(theme.text_primary)
-            opt.palette.setColor(_CR.Text, tc)
-            opt.palette.setColor(_CR.WindowText, tc)
-        super().drawRow(painter, opt, index)
+        col0_rect = self.visualRect(index.siblingAtColumn(0))
+        branch_w = max(0, col0_rect.left() - row_rect.left())
+        if branch_w > 0:
+            self.drawBranches(painter, QRect(row_rect.left(), row_rect.top(), branch_w, row_rect.height()), index)
+
+        delegate = self.itemDelegate()
+        for c in range(self.columnCount()):
+            col_idx = index.siblingAtColumn(c)
+            col_rect = self.visualRect(col_idx)
+            if col_rect.isValid() and col_rect.width() > 0:
+                cell_opt = QStyleOptionViewItem(option)
+                cell_opt.rect = QRect(col_rect.left(), row_rect.top(), col_rect.width(), row_rect.height())
+                delegate.paint(painter, cell_opt, col_idx)
 
         if is_root and index.row() > 0:
             painter.save()
@@ -1215,9 +1266,8 @@ class AssetNavTree(QTreeWidget):
 
     def _selection_style(self) -> str:
         """Keep item & branch backgrounds transparent so drawRow paints one unified pill."""
-        if not _native_chrome():
-            return ''
         return (
+            f'QTreeWidget {{ color: {theme.text_primary}; outline: none; }}'
             'QTreeView::branch, QTreeView::item { background: transparent; border: none; }'
             'QTreeView::branch:hover, QTreeView::item:hover { background: transparent; }'
             'QTreeView::branch:selected, QTreeView::item:selected, '
@@ -1226,25 +1276,9 @@ class AssetNavTree(QTreeWidget):
         )
 
     def _set_drop_highlight(self, active: bool):
-        # Compose the optional Browse-surface background slot (§20 — no-op in the
-        # default theme) with the transient drag-over border. Both target
-        # QTreeWidget; qss merges the two blocks. Also the surface-role refresh
-        # point (§20): native default sinks the well below the pane (Shadow —
-        # H22's Base is a bright field color that shows through the carved
-        # divider gutters, and Window matched the preview so the panes read
-        # flat); under a skin the qss owns the surface, so the Qt default Base
-        # role stands and the autofill never bleeds beneath it.
         _CR = QPalette.ColorRole if _PYSIDE6 else QPalette
-        self.viewport().setBackgroundRole(
-            _CR.Shadow if _native_chrome() else _CR.Base)
-        # QStyleSheetStyle resets backgroundRole to Base on every repolish (an expand triggers one), so pin the well in qss too; skins keep '' as their panel-root qss owns it.
-        well = theme.nav_panel_bg
-        if not well and _native_chrome():
-            # Houdini pins an explicit (often stale/dark) QPalette on the panel
-            # container itself, so self.palette() can disagree with the real
-            # app-wide "new UI" theme; QApplication's palette is what
-            # theme.py's own native-token derivation already keys off of.
-            well = QApplication.instance().palette().color(_CR.Shadow).name()
+        self.viewport().setBackgroundRole(_CR.Base)
+        well = theme.nav_panel_bg or theme.surface_canvas
         style = self._selection_style() + theme.panel_bg_style('QTreeWidget', well)
         if active:
             style += theme.drag_target_border_style('QTreeWidget')

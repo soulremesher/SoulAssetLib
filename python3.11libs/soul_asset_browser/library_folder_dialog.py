@@ -45,7 +45,7 @@ except ImportError:
 
 from soul_ui_theme import theme_qcolor
 from . import library_paths
-from .theme import theme, active_theme_qss
+from .theme import theme, active_theme_qss, _derive_native_tokens
 from soul_path_utils import to_env_relative, path_under
 
 
@@ -232,12 +232,14 @@ class LibraryFolderPickerDialog(QDialog):
         prompt: str = 'Choose an existing folder or create a new folder within your asset libraries:',
     ):
         super().__init__(parent)
+        _derive_native_tokens(theme)
+        self.setObjectName('SoulThemedDialog')
         self.setWindowTitle(f'{title} [Soul]')
         self.setMinimumSize(500, 440)
         self.resize(540, 500)
-        qss = active_theme_qss()
-        if qss:
-            self.setStyleSheet(qss)
+        chrome = theme.panel_chrome_qss() + (active_theme_qss() or '')
+        if chrome:
+            self.setStyleSheet(chrome)
 
         self._user_libs = list(user_libs) if user_libs else []
         self._initial_path = current_path.strip()
@@ -271,29 +273,36 @@ class LibraryFolderPickerDialog(QDialog):
         # Library Folder Tree
         self._tree = QTreeWidget(self)
         self._tree.setHeaderHidden(True)
-        self._tree.setAlternatingRowColors(True)
-        self._tree.setIndentation(20)
+        self._tree.setAlternatingRowColors(False)
+        self._tree.setIndentation(theme.nav_indent)
         self._tree.setContextMenuPolicy(Qt.CustomContextMenu if _PYSIDE6 else Qt.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._on_tree_context_menu)
         self._tree.setStyleSheet(f"""
             QTreeWidget {{
-                background-color: {theme.bg_sunken if active_theme_qss() else "palette(base)"};
-                border: 1px solid {theme.border_field if active_theme_qss() else "palette(mid)"};
-                border-radius: {theme.border_radius};
-                padding: 2px;
+                background-color: {theme.surface_canvas};
+                color: {theme.text_primary};
+                border: 1px solid {theme.border_subtle};
+                border-radius: {theme.radius_lg};
+                padding: 6px;
                 outline: none;
             }}
             QTreeWidget::item {{
-                min-height: 22px;
-                padding: 3px 6px;
-                border-radius: 2px;
+                min-height: 26px;
+                padding: 4px 8px;
+                margin: 1px 0px;
+                border-radius: {theme.radius_sm};
+                border: 1px solid transparent;
+                color: {theme.text_primary};
             }}
-            QTreeWidget::item:hover {{
-                background: {theme.table_row_hover};
+            QTreeWidget::item:hover:!selected {{
+                background: {theme.surface_elevated};
+                color: {theme.text_primary};
             }}
             QTreeWidget::item:selected, QTreeWidget::item:selected:hover {{
-                background: palette(highlight);
-                color: palette(highlighted-text);
+                background: {theme.accent_soft};
+                border: 1px solid {theme.accent_border_soft};
+                color: {theme.text_on_accent_soft};
+                font-weight: 600;
             }}
         """)
         self._tree.itemSelectionChanged.connect(self._on_tree_selection_changed)
@@ -317,14 +326,13 @@ class LibraryFolderPickerDialog(QDialog):
         preview_card.setObjectName('pathPreviewCard')
         preview_card.setStyleSheet(f"""
             QFrame#pathPreviewCard {{
-                background-color: {theme.card_bg_inset if active_theme_qss() else "rgba(0, 0, 0, 18)"};
-                border: 1px solid {theme.section_border if active_theme_qss() else "palette(mid)"};
-                border-radius: {theme.border_radius};
-                padding: 6px 10px;
+                background-color: {theme.surface_panel};
+                border: 1px solid {theme.border_subtle};
+                border-radius: {theme.radius_lg};
             }}
         """)
         preview_layout = QVBoxLayout(preview_card)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setContentsMargins(12, 8, 12, 8)
         preview_layout.setSpacing(4)
 
         # Row 1: Selected / Configured Path

@@ -581,7 +581,7 @@ class PreviewPanel(QWidget):
         self._versions_list.setSelectionMode(_sel_single)
         self._versions_list.setMinimumWidth(0)
         self._versions_list.setSizePolicy(_SP_EXP, _SP_PREF)
-        self._versions_list.setMaximumHeight(140)
+        self._versions_list.setMaximumHeight(180)
         self._versions_list.setStyleSheet(theme.inspector_list_style())
         self._versions_list.setContextMenuPolicy(_ctx_custom)
         self._versions_list.customContextMenuRequested.connect(self._on_version_context_menu)
@@ -596,12 +596,13 @@ class PreviewPanel(QWidget):
         self._presets_list.setSelectionMode(_sel_single)
         self._presets_list.setMinimumWidth(0)
         self._presets_list.setSizePolicy(_SP_EXP, _SP_PREF)
-        self._presets_list.setMaximumHeight(140)
+        self._presets_list.setMaximumHeight(180)
         self._presets_list.setStyleSheet(theme.inspector_list_style())
         self._presets_list.setContextMenuPolicy(_ctx_custom)
         self._presets_list.customContextMenuRequested.connect(self._on_preset_context_menu)
         self._presets_list.currentRowChanged.connect(self._on_preset_row_changed)
         self._presets_list.installEventFilter(self)
+        presets_inner.setContentsMargins(0, 0, 0, theme.gap_lg)
         presets_inner.addWidget(self._presets_list)
         self._presets_wrap.setVisible(False)
 
@@ -2108,8 +2109,8 @@ class PreviewPanel(QWidget):
         if entry.asset_type == 'hdri' and chosen.get('file'):
             entry.metadata['file'] = chosen['file']
         self._versions_list.setCurrentRow(selected_row)
-        row_h = max(24, self.fontMetrics().height() + 8)
-        total_h = min(140, max(32, self._versions_list.count() * row_h + 6))
+        row_h = max(32, self.fontMetrics().height() + 16)
+        total_h = min(180, max(52, self._versions_list.count() * row_h + 18))
         self._versions_list.setFixedHeight(total_h)
         self._versions_list.blockSignals(False)
 
@@ -2272,8 +2273,8 @@ class PreviewPanel(QWidget):
         else:
             entry.metadata['selected_preset'] = selected_name
         self._presets_list.setCurrentRow(selected_row)
-        row_h = max(24, self.fontMetrics().height() + 8)
-        total_h = min(140, max(32, self._presets_list.count() * row_h + 6))
+        row_h = max(32, self.fontMetrics().height() + 16)
+        total_h = min(180, max(52, self._presets_list.count() * row_h + 18))
         self._presets_list.setFixedHeight(total_h)
         self._presets_list.blockSignals(False)
 
@@ -2400,8 +2401,8 @@ class PreviewPanel(QWidget):
             if ch.lower() in ('basecolor', 'albedo', 'diffuse', 'color') and selected_row == 0:
                 selected_row = idx
         self._maps_list.setCurrentRow(selected_row)
-        row_h = max(24, self.fontMetrics().height() + 8)
-        total_h = min(180, max(32, self._maps_list.count() * row_h + 6))
+        row_h = max(32, self.fontMetrics().height() + 16)
+        total_h = min(180, max(52, self._maps_list.count() * row_h + 18))
         self._maps_list.setFixedHeight(total_h)
         self._maps_list.blockSignals(False)
 
