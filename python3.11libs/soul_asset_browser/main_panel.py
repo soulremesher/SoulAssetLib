@@ -390,6 +390,18 @@ class _DroppableLibTable(QTableWidget):
         self._drag_source_row = -1
         self._drag_target_row = -1
 
+    def mouseMoveEvent(self, event):
+        pos = event.position().toPoint() if hasattr(event, 'position') else event.pos()
+        if self.columnAt(pos.x()) == 0 and self.rowAt(pos.y()) >= 0:
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor if _PYSIDE6 else Qt.OpenHandCursor)
+        else:
+            self.viewport().unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.viewport().unsetCursor()
+        super().leaveEvent(event)
+
     def mousePressEvent(self, event):
         self._press_row = self.indexAt(event.pos()).row()
         if self.itemAt(event.pos()) is None:
@@ -3429,12 +3441,14 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._register_theme_restyle('libs_tab',
             lambda: self._restyle_widget(self._libs_wrapper, _section_card_style(theme)))
 
-        # ── table: Name (editable) | Path (stretch, display) ──
-        self._lib_table = _DroppableLibTable(0, 3)
-        self._lib_table.setHorizontalHeaderLabels(['Name', 'Path', 'Status'])
+        # ── table: Drag Grip | Name (editable) | Path (stretch) | Status ──
+        self._lib_table = _DroppableLibTable(0, 4)
+        self._lib_table.setMouseTracking(True)
+        self._lib_table.viewport().setMouseTracking(True)
+        self._lib_table.setHorizontalHeaderLabels(['', 'Name', 'Path', 'Status'])
         _apply_table_style(self._lib_table, theme)
         self._register_theme_restyle('lib_table', self._restyle_lib_table)
-        self._lib_table.setItemDelegateForColumn(1, _ElidePathDelegate(self._lib_table))
+        self._lib_table.setItemDelegateForColumn(2, _ElidePathDelegate(self._lib_table))
         _SB_OFF = (Qt.ScrollBarPolicy.ScrollBarAlwaysOff if _PYSIDE6
                    else Qt.ScrollBarAlwaysOff)
         self._lib_table.setVerticalScrollBarPolicy(_SB_OFF)
@@ -3446,6 +3460,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._lib_table.verticalHeader().setVisible(False)
         hdr = self._lib_table.horizontalHeader()
         hdr.setStyleSheet(_table_header_style(theme))
+        _FIXED       = QHeaderView.ResizeMode.Fixed        if _PYSIDE6 else QHeaderView.Fixed
         _STRETCH     = QHeaderView.ResizeMode.Stretch      if _PYSIDE6 else QHeaderView.Stretch
         _INTERACTIVE = QHeaderView.ResizeMode.Interactive  if _PYSIDE6 else QHeaderView.Interactive
         # Column widths derived from current font metrics so they scale with
@@ -3453,13 +3468,15 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         fm = self._lib_table.fontMetrics()
         ch = fm.horizontalAdvance('M')
         _NO_FRAME = QFrame.Shape.NoFrame if _PYSIDE6 else QFrame.NoFrame
+        grip_w = max(28, ch * 2)
         name_w = ch * 16
         _labels = ['Name', 'Path', 'Status']
         _min_w  = max(fm.horizontalAdvance(l) for l in _labels) + ch * 2
-        hdr.setMinimumSectionSize(_min_w)
-        hdr.setSectionResizeMode(0, _INTERACTIVE); hdr.resizeSection(0, name_w)
-        hdr.setSectionResizeMode(1, _STRETCH)
-        hdr.setSectionResizeMode(2, _INTERACTIVE); hdr.resizeSection(2, ch * 9)
+        hdr.setMinimumSectionSize(grip_w)
+        hdr.setSectionResizeMode(0, _FIXED);       hdr.resizeSection(0, grip_w)
+        hdr.setSectionResizeMode(1, _INTERACTIVE); hdr.resizeSection(1, name_w)
+        hdr.setSectionResizeMode(2, _STRETCH)
+        hdr.setSectionResizeMode(3, _INTERACTIVE); hdr.resizeSection(3, ch * 9)
         hdr.setStretchLastSection(False)
         self._lib_table.verticalHeader().setDefaultSectionSize(int(fm.height() * 1.8))
 
@@ -3658,21 +3675,30 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._lib_table.blockSignals(True)
         self._lib_table.insertRow(row)
 
-        # Col 0: Name — editable via double-click
-        self._lib_table.setItem(row, 0, QTableWidgetItem(entry.get('name', '')))
+        _no_edit = Qt.ItemFlag.ItemIsEditable if _PYSIDE6 else Qt.ItemIsEditable
 
-        # Col 1: Path — editable via double-click (stretch column)
+        # Col 0: Visible drag-reorder handle
+        grip_item = QTableWidgetItem('⋮⋮')
+        grip_item.setFlags(grip_item.flags() & ~_no_edit)
+        grip_item.setTextAlignment(_ALIGN_VC_C)
+        grip_item.setForeground(QColor(theme.text_muted))
+        grip_item.setToolTip('Drag row to reorder library')
+        self._lib_table.setItem(row, 0, grip_item)
+
+        # Col 1: Name — editable via double-click
+        self._lib_table.setItem(row, 1, QTableWidgetItem(entry.get('name', '')))
+
+        # Col 2: Path — editable via double-click (stretch column)
         _path_val = entry.get('path', '')
         path_item = QTableWidgetItem(_path_val)
         path_item.setToolTip(_path_val)
-        self._lib_table.setItem(row, 1, path_item)
+        self._lib_table.setItem(row, 2, path_item)
 
-        # Col 2: Status — read-only health/count, filled by _apply_lib_status
+        # Col 3: Status — read-only health/count, filled by _apply_lib_status
         status_item = QTableWidgetItem()
-        status_item.setFlags(status_item.flags() & ~(
-            Qt.ItemFlag.ItemIsEditable if _PYSIDE6 else Qt.ItemIsEditable))
+        status_item.setFlags(status_item.flags() & ~_no_edit)
         status_item.setTextAlignment(_ALIGN_VC_C)
-        self._lib_table.setItem(row, 2, status_item)
+        self._lib_table.setItem(row, 3, status_item)
         self._apply_lib_status(row, entry)
 
         self._lib_table.blockSignals(_was_blocked)
@@ -3758,7 +3784,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
     def _apply_lib_status(self, row, entry=None):
         if row < 0 or row >= self._lib_table.rowCount():
             return
-        item = self._lib_table.item(row, 2)
+        item = self._lib_table.item(row, 3)
         if item is None:
             return
         if entry is None:
@@ -3788,7 +3814,10 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         _was_blocked = self._lib_table.signalsBlocked()
         self._lib_table.blockSignals(True)
         for row in range(self._lib_table.rowCount()):
-            item = self._lib_table.item(row, 2)
+            grip = self._lib_table.item(row, 0)
+            if grip is not None:
+                grip.setForeground(QColor(theme.text_muted))
+            item = self._lib_table.item(row, 3)
             if item is not None:
                 state = item.data(_LIB_STATUS_ROLE) or 'muted'
                 item.setForeground(QColor(status_color(theme, state)))
@@ -3802,7 +3831,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             self._insert_lib_row(entry)
         self._lib_table.blockSignals(False)
         if 0 <= prev_row < self._lib_table.rowCount():
-            self._lib_table.setCurrentCell(prev_row, 0)
+            self._lib_table.setCurrentCell(prev_row, 1)
         elif hasattr(self, '_inspector_scroll'):
             self._inspector_row = -1
             self._insp_pane.setVisible(False)
@@ -3885,14 +3914,14 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             return
         entry = self._user_libs[row]
         self._lib_table.blockSignals(True)
-        t0 = self._lib_table.item(row, 0)
-        if t0:
-            t0.setText(entry.get('name', ''))
         t1 = self._lib_table.item(row, 1)
         if t1:
+            t1.setText(entry.get('name', ''))
+        t2 = self._lib_table.item(row, 2)
+        if t2:
             _p = entry.get('path', '')
-            t1.setText(_p)
-            t1.setToolTip(_p)
+            t2.setText(_p)
+            t2.setToolTip(_p)
         self._apply_lib_status(row, entry)
         self._lib_table.blockSignals(False)
 
@@ -3932,9 +3961,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         item = self._lib_table.item(row, col)
         if item is None:
             return
-        if col == 0:
+        if col == 1:
             self._mutate_lib_field(row, 'name', item.text())
-        elif col == 1:
+        elif col == 2:
             self._mutate_lib_field(row, 'path', item.text())
     def _defer_heavy_task(self, widget, func, *args, **kwargs):
         """Repaint `widget` now (so selection highlights land on the active
@@ -4914,7 +4943,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._save_user_libs_config()
         self._load_libraries()
         self._push_lib_config_undo(libs_before, favs_before, 'Add library')
-        self._lib_table.setCurrentCell(self._lib_table.rowCount() - 1, 0)
+        self._lib_table.setCurrentCell(self._lib_table.rowCount() - 1, 1)
 
     def _on_asset_root_changed(self, variable, rename=False):
         return  # Legacy callback; library settings own variable configuration.
@@ -4937,7 +4966,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         if row >= 0:
             sel_rows = sorted({i.row() for i in self._lib_table.selectionModel().selectedRows()})
             if row not in sel_rows:
-                self._lib_table.setCurrentCell(row, 0)
+                self._lib_table.setCurrentCell(row, 1)
                 sel_rows = [row]
             entries = [self._user_libs[r] for r in sel_rows if 0 <= r < len(self._user_libs)]
             multi = len(sel_rows) > 1
@@ -5005,7 +5034,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             libs_before, favs_before,
             'Remove library' if len(rows) == 1 else 'Remove {} libraries'.format(len(rows)))
         if self._lib_table.rowCount() > 0:
-            self._lib_table.setCurrentCell(min(rows[-1], self._lib_table.rowCount() - 1), 0)
+            self._lib_table.setCurrentCell(min(rows[-1], self._lib_table.rowCount() - 1), 1)
         else:
             self._insp_pane.setVisible(False)
 

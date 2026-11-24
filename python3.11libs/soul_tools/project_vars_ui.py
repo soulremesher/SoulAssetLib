@@ -54,6 +54,54 @@ except ImportError:
         return QtGui.QColor(c)
 
 
+def _make_dot_icon(color_val: str, size: int = 10) -> QtGui.QIcon:
+    pm = QtGui.QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QtGui.QPainter(pm)
+    p.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    p.setPen(Qt.NoPen)
+    p.setBrush(theme_qcolor(color_val))
+    margin = 2.0
+    p.drawEllipse(QtCore.QRectF(margin, margin, size - margin * 2, size - margin * 2))
+    p.end()
+    return QtGui.QIcon(pm)
+
+
+def _make_search_icon(color_val: str, size: int = 14) -> QtGui.QIcon:
+    pm = QtGui.QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QtGui.QPainter(pm)
+    p.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    pen = QtGui.QPen(theme_qcolor(color_val), 1.6)
+    pen.setCapStyle(Qt.RoundCap)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QtCore.QRectF(2.2, 2.2, size * 0.52, size * 0.52))
+    r_end = 2.2 + size * 0.52 * 0.85
+    p.drawLine(QtCore.QPointF(r_end, r_end), QtCore.QPointF(size - 2.2, size - 2.2))
+    p.end()
+    return QtGui.QIcon(pm)
+
+
+def _make_link_icon(color_val: str, size: int = 14) -> QtGui.QIcon:
+    pm = QtGui.QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QtGui.QPainter(pm)
+    p.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    pen = QtGui.QPen(theme_qcolor(color_val), 1.6)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    # Chain-link glyph (two interlocking rounded capsules tilted 45°)
+    p.translate(size * 0.5, size * 0.5)
+    p.rotate(-45)
+    p.drawRoundedRect(QtCore.QRectF(-5.2, -2.1, 5.8, 4.2), 2.1, 2.1)
+    p.drawRoundedRect(QtCore.QRectF(-0.6, -2.1, 5.8, 4.2), 2.1, 2.1)
+    p.end()
+    return QtGui.QIcon(pm)
+
+
 class VariableEditDialog(QtWidgets.QDialog):
     """Dialog to create or edit a project variable."""
 
@@ -71,14 +119,14 @@ class VariableEditDialog(QtWidgets.QDialog):
 
         # Name
         self.name_edit = QtWidgets.QLineEdit(var.name if var else '')
-        self.name_edit.setPlaceholderText('e.g. ASSETS, CACHE, NES, MON')
+        self.name_edit.setPlaceholderText('e.g. ASSETS, CACHE')
         form.addRow('Variable Name:', self.name_edit)
 
         # Value / Path
         val_layout = QtWidgets.QHBoxLayout()
         val_layout.setSpacing(6)
         self.val_edit = QtWidgets.QLineEdit(var.value if var else '')
-        self.val_edit.setPlaceholderText('e.g. D:/Projects/Show/Assets or $JOB/assets')
+        self.val_edit.setPlaceholderText('e.g. D:/Projects/Assets or $JOB/assets')
         self.val_edit.textChanged.connect(self._check_auto_relativize)
 
         self.btn_browse = QtWidgets.QPushButton('Browse...')
@@ -141,7 +189,7 @@ class VariableEditDialog(QtWidgets.QDialog):
         proposal = project_vars.auto_relativize_path_proposal(txt)
         if proposal and proposal[0] != txt:
             self._suggested_path, self._suggested_var = proposal
-            self.lbl_suggestion.setText(f'💡 Suggestion: Replace with {self._suggested_path}')
+            self.lbl_suggestion.setText(f'Relative: {self._suggested_path}')
             self.lbl_suggestion.setVisible(True)
             self.btn_apply_suggestion.setVisible(True)
         else:
@@ -204,19 +252,19 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         # Tab 1: Project Variables
         self.tab_vars = QtWidgets.QWidget()
         self._build_vars_tab()
-        self.tabs.addTab(self.tab_vars, 'Project Variables ($)')
+        self.tabs.addTab(self.tab_vars, 'Variables')
 
-        # Tab 2: File Link Manager (Absolute Paths)
+        # Tab 2: File Linker
         self.tab_links = QtWidgets.QWidget()
         self._build_links_tab()
-        self.tabs.addTab(self.tab_links, 'File Link Manager (Path Auditor)')
+        self.tabs.addTab(self.tab_links, 'File Linker')
 
         # Initial load and styling
         self.restyle_theme()
         self.refresh_variables()
 
     def restyle_theme(self):
-        """Update all widgets, tabs, buttons, and tables to match active Houdini theme."""
+        """Update all widgets, tabs, buttons, icons, and tables to match active Houdini theme."""
         try:
             from soul_asset_browser.theme import theme, _derive_native_tokens
             _derive_native_tokens(theme)
@@ -225,8 +273,8 @@ class ProjectVarsWidget(QtWidgets.QWidget):
             return
 
         tab_css = theme.tab_bar_style()
-        if self.tabs.tabBar().styleSheet() != tab_css:
-            self.tabs.tabBar().setStyleSheet(tab_css)
+        if self.tabs.styleSheet() != tab_css:
+            self.tabs.setStyleSheet(tab_css)
 
         p_style = theme.primary_btn_style()
         s_style = theme.secondary_btn_style()
@@ -241,11 +289,15 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         if self.btn_refresh_vars.styleSheet() != s_style:
             self.btn_refresh_vars.setStyleSheet(s_style)
 
-        # Tab 2 buttons (File Link Manager)
+        # Tab 2 buttons (File Linker) + themed vector icons
         if self.btn_scan.styleSheet() != p_style:
             self.btn_scan.setStyleSheet(p_style)
         if self.btn_fix.styleSheet() != p_style:
             self.btn_fix.setStyleSheet(p_style)
+        on_acc = getattr(theme, 'text_on_accent', '#ffffff')
+        self.btn_scan.setIcon(_make_search_icon(on_acc))
+        self.btn_fix.setIcon(_make_link_icon(on_acc))
+        self.lbl_stats.setStyleSheet(f'color: {theme.text_muted};')
 
         # Tables styling
         apply_table_style(self.vars_table, theme)
@@ -255,27 +307,59 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         apply_table_style(self.links_table, theme)
         if self.links_table.horizontalHeader().styleSheet() != h_style:
             self.links_table.horizontalHeader().setStyleSheet(h_style)
+        self._recolor_table_statuses()
+
+    def _recolor_table_statuses(self):
+        dot_ok = _make_dot_icon(theme.status_success)
+        dot_err = _make_dot_icon(theme.status_error)
+        dot_muted = _make_dot_icon(theme.text_muted)
+        for row in range(self.vars_table.rowCount()):
+            st = self.vars_table.item(row, 3)
+            if st is None:
+                continue
+            txt = st.text()
+            if txt == 'Valid':
+                st.setIcon(dot_ok)
+                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
+            elif txt == 'Missing':
+                st.setIcon(dot_err)
+                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
+            else:
+                st.setIcon(dot_muted)
+                st.setForeground(QtGui.QBrush(theme_qcolor(theme.text_muted)))
+        for row in range(self.links_table.rowCount()):
+            st = self.links_table.item(row, 4)
+            if st is None:
+                continue
+            if st.text() == 'Exists':
+                st.setIcon(dot_ok)
+                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
+            else:
+                st.setIcon(dot_err)
+                st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
+            raw_item = self.links_table.item(row, 3)
+            ref = (self.links_table.item(row, 0).data(Qt.UserRole)
+                   if self.links_table.item(row, 0) else None)
+            if raw_item is not None and ref is not None and ref.is_absolute:
+                raw_item.setForeground(QtGui.QBrush(theme_qcolor(theme.status_warning)))
+            sug_item = self.links_table.item(row, 5)
+            if sug_item is not None and sug_item.text():
+                sug_item.setForeground(QtGui.QBrush(theme_qcolor(theme.accent_border)))
 
     # -------------------------------------------------------------------------
     # TAB 1: Project Variables
     # -------------------------------------------------------------------------
     def _build_vars_tab(self):
         layout = QtWidgets.QVBoxLayout(self.tab_vars)
-        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setContentsMargins(6, 10, 6, 6)
         layout.setSpacing(10)
-
-        # Description header
-        header = QtWidgets.QLabel(
-            '<b>Project Path Variables</b> — view all environment and project variables ($JOB, $ASSETS, $NES, $MON, etc.).<br>'
-            'Variables persist with your <code>.hip</code> scene and auto-load on any workstation to keep file paths relative and portable.'
-        )
-        header.setStyleSheet(f'color: {theme.text_muted}; font-size: 12px; margin-bottom: 4px;')
-        layout.addWidget(header)
 
         # Table
         self.vars_table = _DeletableTableWidget()
         self.vars_table.setColumnCount(5)
-        self.vars_table.setHorizontalHeaderLabels(['Variable', 'Path / Value', 'Resolved Path', 'Status', 'Scope / Origin'])
+        self.vars_table.setHorizontalHeaderLabels(['Variable', 'Value', 'Resolved Path', 'Status', 'Scope'])
+        self.vars_table.verticalHeader().setVisible(False)
+        self.vars_table.setShowGrid(False)
         self.vars_table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         self.vars_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
         self.vars_table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
@@ -292,11 +376,11 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         btn_bar = QtWidgets.QHBoxLayout()
         btn_bar.setSpacing(8)
 
-        self.btn_add_var = QtWidgets.QPushButton('+ Add Variable')
+        self.btn_add_var = QtWidgets.QPushButton('+ Add')
         self.btn_add_var.setStyleSheet(theme.primary_btn_style())
         self.btn_add_var.clicked.connect(self._on_add_variable)
 
-        self.btn_edit_var = QtWidgets.QPushButton('Edit...')
+        self.btn_edit_var = QtWidgets.QPushButton('Edit')
         self.btn_edit_var.setStyleSheet(theme.secondary_btn_style())
         self.btn_edit_var.clicked.connect(self._on_edit_variable)
 
@@ -319,11 +403,14 @@ class ProjectVarsWidget(QtWidgets.QWidget):
     def refresh_variables(self):
         variables = project_vars.get_project_variables()
         self.vars_table.setRowCount(len(variables))
+        dot_ok = _make_dot_icon(theme.status_success)
+        dot_err = _make_dot_icon(theme.status_error)
+        dot_muted = _make_dot_icon(theme.text_muted)
 
         for row, var in enumerate(variables):
             # Name
             name_item = QtWidgets.QTableWidgetItem(f"${var.name}")
-            name_item.setFont(QtGui.QFont('Monospace', 9, QtGui.QFont.Bold))
+            name_item.setFont(QtGui.QFont('Consolas', 9, QtGui.QFont.Bold))
             self.vars_table.setItem(row, 0, name_item)
 
             # Value
@@ -337,28 +424,28 @@ class ProjectVarsWidget(QtWidgets.QWidget):
 
             # Status
             if var.exists:
-                status_item = QtWidgets.QTableWidgetItem('🟢 Valid')
+                status_item = QtWidgets.QTableWidgetItem(dot_ok, 'Valid')
                 status_item.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
             elif var.value and os.path.isabs(var.expanded or var.value):
-                status_item = QtWidgets.QTableWidgetItem('🔴 Missing')
+                status_item = QtWidgets.QTableWidgetItem(dot_err, 'Missing')
                 status_item.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
             else:
-                status_item = QtWidgets.QTableWidgetItem('ℹ String')
+                status_item = QtWidgets.QTableWidgetItem(dot_muted, 'String')
                 status_item.setForeground(QtGui.QBrush(theme_qcolor(theme.text_muted)))
             self.vars_table.setItem(row, 3, status_item)
 
-            # Scope / Origin
+            # Scope
             scope_label = var.description or var.scope
             if var.scope == 'scene':
-                scope_label = 'Scene (.hip)'
+                scope_label = 'Scene'
             elif var.scope == 'env_file':
-                scope_label = var.description or '.env file'
+                scope_label = var.description or 'Env File'
             elif var.scope == 'houdini':
-                scope_label = 'Houdini core'
+                scope_label = 'Houdini'
             elif var.scope == 'environment':
-                scope_label = 'Environment'
+                scope_label = 'System'
             desc_item = QtWidgets.QTableWidgetItem(scope_label)
-            desc_item.setForeground(QtGui.QBrush(QtGui.QColor(theme.text_muted)))
+            desc_item.setForeground(QtGui.QBrush(theme_qcolor(theme.text_muted)))
             self.vars_table.setItem(row, 4, desc_item)
 
         # Also refresh replace combo box in Tab 2
@@ -399,38 +486,32 @@ class ProjectVarsWidget(QtWidgets.QWidget):
             self.refresh_variables()
 
     # -------------------------------------------------------------------------
-    # TAB 2: File Link Manager (Absolute Paths)
+    # TAB 2: File Linker
     # -------------------------------------------------------------------------
     def _build_links_tab(self):
         layout = QtWidgets.QVBoxLayout(self.tab_links)
-        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setContentsMargins(6, 10, 6, 6)
         layout.setSpacing(10)
-
-        # Description header
-        header = QtWidgets.QLabel(
-            '<b>Scene Path Auditor & Relinker</b> — scan all nodes for hardcoded absolute file paths.<br>'
-            'Double-click any row to jump to the node. Select paths to batch-replace directory prefixes with your project variables.'
-        )
-        header.setStyleSheet(f'color: {theme.text_muted}; font-size: 12px; margin-bottom: 4px;')
-        layout.addWidget(header)
 
         # Filter bar
         filter_row = QtWidgets.QHBoxLayout()
         filter_row.setSpacing(10)
 
-        self.btn_scan = QtWidgets.QPushButton('🔍 Scan Scene')
+        on_acc = getattr(theme, 'text_on_accent', '#ffffff')
+        self.btn_scan = QtWidgets.QPushButton('Scan Scene')
+        self.btn_scan.setIcon(_make_search_icon(on_acc))
         self.btn_scan.setCursor(Qt.PointingHandCursor)
-        self.btn_scan.setToolTip('Scan all scene nodes (SOPs, Solaris, Materials, Outputs) for file references.')
+        self.btn_scan.setToolTip('Scan scene nodes for hardcoded file references.')
         self.btn_scan.setStyleSheet(theme.primary_btn_style())
         self.btn_scan.clicked.connect(self.scan_scene_references)
         filter_row.addWidget(self.btn_scan)
 
-        self.chk_abs_only = QtWidgets.QCheckBox('Absolute Paths Only')
+        self.chk_abs_only = QtWidgets.QCheckBox('Absolute Only')
         self.chk_abs_only.setChecked(True)
         self.chk_abs_only.toggled.connect(self._apply_table_filters)
         filter_row.addWidget(self.chk_abs_only)
 
-        self.chk_missing_only = QtWidgets.QCheckBox('Missing Files Only')
+        self.chk_missing_only = QtWidgets.QCheckBox('Missing Only')
         self.chk_missing_only.setChecked(False)
         self.chk_missing_only.toggled.connect(self._apply_table_filters)
         filter_row.addWidget(self.chk_missing_only)
@@ -445,8 +526,8 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         self.search_edit.textChanged.connect(self._apply_table_filters)
         filter_row.addWidget(self.search_edit, 1)
 
-        self.lbl_stats = QtWidgets.QLabel('Ready to scan.')
-        self.lbl_stats.setStyleSheet(f'color: {theme.text_muted}; font-weight: bold;')
+        self.lbl_stats = QtWidgets.QLabel('')
+        self.lbl_stats.setStyleSheet(f'color: {theme.text_muted};')
         filter_row.addWidget(self.lbl_stats)
 
         layout.addLayout(filter_row)
@@ -455,8 +536,10 @@ class ProjectVarsWidget(QtWidgets.QWidget):
         self.links_table = QtWidgets.QTableWidget()
         self.links_table.setColumnCount(7)
         self.links_table.setHorizontalHeaderLabels([
-            'Node Path', 'Type', 'Parm', 'Raw File Path', 'Status', 'Suggested Replacement', 'Context'
+            'Node', 'Type', 'Parm', 'Path', 'Status', 'Suggested', 'Context'
         ])
+        self.links_table.verticalHeader().setVisible(False)
+        self.links_table.setShowGrid(False)
         self.links_table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         self.links_table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
         self.links_table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
@@ -473,24 +556,16 @@ class ProjectVarsWidget(QtWidgets.QWidget):
 
         # Action Bar at bottom
         action_bar = QtWidgets.QHBoxLayout()
-        action_bar.setContentsMargins(0, 8, 0, 0)
-        action_bar.setSpacing(12)
+        action_bar.setContentsMargins(0, 4, 0, 0)
+        action_bar.setSpacing(10)
 
-        self.btn_fix = QtWidgets.QPushButton('⚡ Fix Absolute Paths')
+        self.btn_fix = QtWidgets.QPushButton('Fix Paths')
+        self.btn_fix.setIcon(_make_link_icon(on_acc))
         self.btn_fix.setCursor(Qt.PointingHandCursor)
-        self.btn_fix.setToolTip(
-            'Automatically replace absolute paths with your configured variables ($JOB, $MON, $NES, etc.).\n'
-            'Select rows to fix specific paths, or click with nothing selected to fix all matched paths in the scene.'
-        )
+        self.btn_fix.setToolTip('Replace matching absolute paths with project variables.')
         self.btn_fix.setStyleSheet(theme.primary_btn_style())
         self.btn_fix.clicked.connect(self._on_fix_paths)
         action_bar.addWidget(self.btn_fix)
-
-        self.lbl_fix_hint = QtWidgets.QLabel(
-            'Auto-replaces directory prefixes using your configured variables. Select rows to fix specific ones, or click to fix all.'
-        )
-        self.lbl_fix_hint.setStyleSheet(f'color: {theme.text_muted}; font-size: 11px;')
-        action_bar.addWidget(self.lbl_fix_hint)
         action_bar.addStretch()
 
         layout.addLayout(action_bar)
@@ -541,6 +616,8 @@ class ProjectVarsWidget(QtWidgets.QWidget):
 
         self.links_table.setRowCount(len(filtered))
         mappable_count = 0
+        dot_ok = _make_dot_icon(theme.status_success)
+        dot_err = _make_dot_icon(theme.status_error)
 
         for row, ref in enumerate(filtered):
             # Node path
@@ -562,10 +639,10 @@ class ProjectVarsWidget(QtWidgets.QWidget):
 
             # Status
             if ref.exists:
-                st = QtWidgets.QTableWidgetItem('🟢 Exists')
+                st = QtWidgets.QTableWidgetItem(dot_ok, 'Exists')
                 st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_success)))
             else:
-                st = QtWidgets.QTableWidgetItem('🔴 Missing')
+                st = QtWidgets.QTableWidgetItem(dot_err, 'Missing')
                 st.setForeground(QtGui.QBrush(theme_qcolor(theme.status_error)))
             self.links_table.setItem(row, 4, st)
 
@@ -581,12 +658,12 @@ class ProjectVarsWidget(QtWidgets.QWidget):
             self.links_table.setItem(row, 6, QtWidgets.QTableWidgetItem(ref.context))
 
         total_abs = sum(1 for r in self._all_file_refs if r.is_absolute)
-        self.lbl_stats.setText(f'Total: {len(self._all_file_refs)} | Absolute: {total_abs} | Auto-Mappable: {mappable_count}')
+        self.lbl_stats.setText(f'{len(self._all_file_refs)} refs · {total_abs} absolute · {mappable_count} mappable')
         if mappable_count > 0:
-            self.btn_fix.setText(f'⚡ Fix All {mappable_count} Matched Paths')
+            self.btn_fix.setText(f'Fix {mappable_count} Paths')
             self.btn_fix.setEnabled(True)
         else:
-            self.btn_fix.setText('⚡ Fix Absolute Paths')
+            self.btn_fix.setText('Fix Paths')
             self.btn_fix.setEnabled(False)
 
     def _on_table_selection_changed(self):
@@ -600,18 +677,18 @@ class ProjectVarsWidget(QtWidgets.QWidget):
                     if ref and ref.is_absolute and ref.suggested_var:
                         sel_fixable += 1
             if sel_fixable > 0:
-                self.btn_fix.setText(f'⚡ Fix {sel_fixable} Selected Path{"s" if sel_fixable > 1 else ""}')
+                self.btn_fix.setText(f'Fix {sel_fixable} Selected')
                 self.btn_fix.setEnabled(True)
             else:
-                self.btn_fix.setText('⚡ Fix Selected Paths')
+                self.btn_fix.setText('Fix Selected')
                 self.btn_fix.setEnabled(False)
         else:
             mappable_count = sum(1 for r in self._all_file_refs if r.is_absolute and r.suggested_var)
             if mappable_count > 0:
-                self.btn_fix.setText(f'⚡ Fix All {mappable_count} Matched Paths')
+                self.btn_fix.setText(f'Fix {mappable_count} Paths')
                 self.btn_fix.setEnabled(True)
             else:
-                self.btn_fix.setText('⚡ Fix Absolute Paths')
+                self.btn_fix.setText('Fix Paths')
                 self.btn_fix.setEnabled(False)
 
     def _on_jump_to_node(self):
@@ -637,7 +714,7 @@ class ProjectVarsWidget(QtWidgets.QWidget):
             pass
 
     def _on_fix_paths(self):
-        """Auto-relink absolute paths to relative project variables ($JOB, $MON, $NES, etc.)."""
+        """Replace absolute paths with configured project variables."""
         selected_rows = self.links_table.selectionModel().selectedRows()
         if selected_rows:
             candidate_refs = []
@@ -672,13 +749,13 @@ class ProjectVarsWidget(QtWidgets.QWidget):
                 QtWidgets.QMessageBox.warning(
                     self, 'No Matching Variables',
                     'None of the selected absolute paths match any configured project variables.\n\n'
-                    'Check the "Project Variables" tab to make sure your project roots (like $JOB, $MON, $NES) are configured.'
+                    'Configure matching project variables in the Variables tab first.'
                 )
             else:
                 QtWidgets.QMessageBox.information(
                     self, 'No Matches Found',
                     'No absolute paths match any configured project variables.\n\n'
-                    'Add matching variables (e.g. $JOB, $MON, $NES) in the "Project Variables" tab first.'
+                    'Add matching variables in the Variables tab first.'
                 )
             return
 

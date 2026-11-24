@@ -355,8 +355,10 @@ class PreviewPanel(QWidget):
         info_inner.addWidget(self._sync_status_label)
 
         self._info_grid_host = QWidget()
+        self._info_grid_host.setObjectName('info_card')
+        self._info_grid_host.setStyleSheet(theme.info_card_style())
         self._info_grid = QGridLayout(self._info_grid_host)
-        self._info_grid.setContentsMargins(0, 0, 0, 0)
+        self._info_grid.setContentsMargins(theme.gap_md + 2, theme.gap_md, theme.gap_md + 2, theme.gap_md)
         self._info_grid.setHorizontalSpacing(theme.gap_lg)
         self._info_grid.setVerticalSpacing(theme.gap_xs)
         self._info_grid.setColumnStretch(1, 1)
@@ -381,8 +383,10 @@ class PreviewPanel(QWidget):
         self._usd_wrap, self._usd_header, _, usd_inner = self._section(layout, 'USD')
 
         self._usd_grid_host = QWidget()
+        self._usd_grid_host.setObjectName('info_card')
+        self._usd_grid_host.setStyleSheet(theme.info_card_style())
         self._usd_grid = QGridLayout(self._usd_grid_host)
-        self._usd_grid.setContentsMargins(0, 0, 0, 0)
+        self._usd_grid.setContentsMargins(theme.gap_md + 2, theme.gap_md, theme.gap_md + 2, theme.gap_md)
         self._usd_grid.setHorizontalSpacing(theme.gap_lg)
         self._usd_grid.setVerticalSpacing(theme.gap_xs)
         self._usd_grid.setColumnStretch(1, 1)
@@ -578,6 +582,7 @@ class PreviewPanel(QWidget):
         self._versions_list.setMinimumWidth(0)
         self._versions_list.setSizePolicy(_SP_EXP, _SP_PREF)
         self._versions_list.setMaximumHeight(140)
+        self._versions_list.setStyleSheet(theme.inspector_list_style())
         self._versions_list.setContextMenuPolicy(_ctx_custom)
         self._versions_list.customContextMenuRequested.connect(self._on_version_context_menu)
         self._versions_list.currentRowChanged.connect(self._on_version_row_changed)
@@ -592,6 +597,7 @@ class PreviewPanel(QWidget):
         self._presets_list.setMinimumWidth(0)
         self._presets_list.setSizePolicy(_SP_EXP, _SP_PREF)
         self._presets_list.setMaximumHeight(140)
+        self._presets_list.setStyleSheet(theme.inspector_list_style())
         self._presets_list.setContextMenuPolicy(_ctx_custom)
         self._presets_list.customContextMenuRequested.connect(self._on_preset_context_menu)
         self._presets_list.currentRowChanged.connect(self._on_preset_row_changed)
@@ -606,6 +612,7 @@ class PreviewPanel(QWidget):
         self._maps_list.setMinimumWidth(0)
         self._maps_list.setSizePolicy(_SP_EXP, _SP_PREF)
         self._maps_list.setMaximumHeight(180)
+        self._maps_list.setStyleSheet(theme.inspector_list_style())
         self._maps_list.setContextMenuPolicy(_ctx_custom)
         self._maps_list.customContextMenuRequested.connect(self._on_map_context_menu)
         self._maps_list.currentRowChanged.connect(self._on_map_row_changed)
@@ -653,9 +660,16 @@ class PreviewPanel(QWidget):
         backgrounds). Toggling a dynamic property + unpolish/polish is the
         documented Qt workaround for forcing a stylesheet re-evaluation."""
         self.setStyleSheet(section_card_style(theme))
+        list_css = theme.inspector_list_style()
+        card_css = theme.info_card_style()
         for w, css in (
-            (self._thumbnail,  theme.thumbnail_style()),
-            (self._meta_label, theme.muted_label_style()),
+            (self._thumbnail,      theme.thumbnail_style()),
+            (self._meta_label,     theme.muted_label_style()),
+            (self._info_grid_host, card_css),
+            (self._usd_grid_host,  card_css),
+            (self._versions_list,  list_css),
+            (self._presets_list,   list_css),
+            (self._maps_list,      list_css),
         ):
             w.setStyleSheet(css)
             w.setProperty('_theme_dirty', not bool(w.property('_theme_dirty')))
@@ -1453,6 +1467,8 @@ class PreviewPanel(QWidget):
             v.setAlignment(_ALIGN_LEFT | _ALIGN_TOP)
             if state:
                 v.setStyleSheet(status_text_style(theme, state))
+            else:
+                v.setStyleSheet(f'color: {theme.text_primary};')
             grid.addWidget(v, r, 1)
 
     def _populate_info_grid(self, entry: Optional[AssetEntry]):

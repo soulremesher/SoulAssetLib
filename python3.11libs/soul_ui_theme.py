@@ -29,21 +29,21 @@ def table_header_style(theme) -> str:
 
 
 def _emit_frame_style(theme) -> str:
-    sel_text = getattr(theme, 'text_on_accent', theme.text_on_dark)
-    # card_bg is a translucent wash — fine over the default theme's native
-    # surface, but under a skin it composites onto whatever the host style
-    # paints (light on a light Houdini), so skins get an opaque surface.
+    sel_text = getattr(theme, 'text_primary', theme.text_on_dark)
     from soul_asset_browser.theme import active_theme_qss
-    surface = theme.bg_sunken if active_theme_qss() else theme.card_bg
+    surface = getattr(theme, 'surface_canvas', theme.bg_sunken) if active_theme_qss() else getattr(theme, 'surface_canvas', theme.card_bg)
+    border = getattr(theme, 'section_border', theme.border_field)
+    radius = getattr(theme, 'radius_lg', theme.border_radius)
     return (
         f'QTableWidget {{'
         f' background: {surface};'
         f' alternate-background-color: transparent;'
-        f' border: none;'
-        f' border-radius: {theme.border_radius};'
+        f' border: 1px solid {border};'
+        f' border-radius: {radius};'
         f'}}'
         f'QTableWidget::viewport {{'
         f' background: {surface};'
+        f' border-radius: {radius};'
         f'}}'
         + (
         f'QTableWidget::item {{'
@@ -131,10 +131,11 @@ def paint_row_background(theme, painter, option, index):
         _fill(theme.drop_indicator_drag_bg)
     elif option.state & _SEL_FLAG:
         _fill(theme.table_row_bg)
-        _fill(theme.table_row_selected)
-        accent_c = theme_qcolor(getattr(theme, 'accent', '#ea8200'))
-        if accent_c.isValid():
-            painter.fillRect(_QRect(option.rect.left(), option.rect.top(), 3, option.rect.height()), accent_c)
+        _fill(getattr(theme, 'accent_soft', theme.table_row_selected))
+        if index.column() == 0:
+            accent_c = theme_qcolor(getattr(theme, 'accent', '#ea8200'))
+            if accent_c.isValid():
+                painter.fillRect(_QRect(option.rect.left(), option.rect.top(), 3, option.rect.height()), accent_c)
     elif index.row() == getattr(option.widget, '_hover_row', -1):
         _fill(theme.table_row_bg)
         _fill(theme.table_row_hover)

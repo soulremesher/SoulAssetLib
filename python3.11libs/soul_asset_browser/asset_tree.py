@@ -12,7 +12,7 @@ try:
     from PySide6.QtWidgets import (QTreeWidget, QTreeWidgetItem, QAbstractItemView, QMenu,
                                    QApplication, QStyledItemDelegate, QHeaderView,
                                    QStyleOptionViewItem, QStyle)
-    from PySide6.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer
+    from PySide6.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer, QPersistentModelIndex, QRectF
     from PySide6.QtGui import QDrag, QFont, QBrush, QPen, QPolygonF, QPainter, QPalette
     from PySide6.QtCore import QPointF
     _PYSIDE6 = True
@@ -20,7 +20,9 @@ except ImportError:
     from PySide2.QtWidgets import (QTreeWidget, QTreeWidgetItem, QAbstractItemView, QMenu,
                                    QApplication, QStyledItemDelegate, QHeaderView,
                                    QStyleOptionViewItem, QStyle)
-    from PySide2.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer
+    from PySide2.QtCore import Qt, Signal, QByteArray, QMimeData, QEvent, QTimer, QPersistentModelIndex, QRectF
+    from PySide2.QtGui import QDrag, QFont, QBrush, QPen, QPolygonF, QPainter, QPalette
+    from PySide2.QtCore import QPointF
 
 from .libraries.base import AssetEntry, LibraryProvider, is_writable_library, rel_dir as _rel_dir
 from .theme import theme, _native_chrome, active_theme_qss
@@ -163,6 +165,9 @@ class AssetNavTree(QTreeWidget):
         self._substance_watching = False
         self._substance_item: Optional[QTreeWidgetItem] = None
         self._last_online_trigger: dict[str, float] = {}
+        self._hover_row_index = QPersistentModelIndex()
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
         self.itemSelectionChanged.connect(self._on_selection_changed)
         self.itemClicked.connect(self._on_item_clicked)
         self.itemExpanded.connect(self._on_item_expansion_changed)
@@ -275,46 +280,62 @@ class AssetNavTree(QTreeWidget):
             self.setColumnWidth(_COL_COUNT, 0)
 
     def drawRow(self, painter, option, index):
-        """Library rows carve a top gutter holding the group divider, with air on
-        both sides. Paint the row — background incl. selection, branches, cells —
-        only BELOW the gutter so the selection wash never fills the divider zone;
-        then stroke the divider in the freed gutter. Content rows paint normally."""
-        if not index.parent().isValid():
-            gutter = theme.nav_group_gap
-            # Fill the carved gutter with the same surface rows get. Under a
-            # skin qss that's bg_sunken (rows are qss-painted; the native row
-            # primitive ignores qss AND palette on H22, so it would leave a
-            # #2f2f2f band). Native default: the same row primitive rows get —
-            # Houdini's style paints a per-row surface (visibly so on H22)
-            # over the viewport bg, so an unpainted gutter reads as a darker
-            # band around the divider under any theme.
+        """Paint each nav-tree row as a single unified pill spanning arrow, label,
+        and count column (never 3 separate boxes). Library rows also carve a top
+        gutter holding the hairline group divider."""
+        _st_sel = QStyle.StateFlag.State_Selected if _PYSIDE6 else QStyle.State_Selected
+        _st_hov = QStyle.StateFlag.State_MouseOver if _PYSIDE6 else QStyle.State_MouseOver
+        is_root = not index.parent().isValid()
+        gutter = theme.nav_group_gap if is_root else 0
+        row_rect = option.rect.adjusted(0, gutter, 0, 0) if gutter else option.rect
+
+        if is_root:
             if active_theme_qss():
-                painter.fillRect(option.rect.adjusted(
-                    0, 0, 0, gutter - option.rect.height()),
-                    theme_qcolor(theme.bg_sunken))
+                painter.fillRect(option.rect.adjusted(0, 0, 0, gutter - option.rect.height()),
+                                 theme_qcolor(theme.bg_sunken))
             else:
                 gutter_opt = QStyleOptionViewItem(option)
-                gutter_opt.state &= ~(QStyle.StateFlag.State_Selected if _PYSIDE6
-                                      else QStyle.State_Selected)
+                gutter_opt.state &= ~(_st_sel | _st_hov)
                 self.style().drawPrimitive(
                     QStyle.PrimitiveElement.PE_PanelItemViewRow if _PYSIDE6
                     else QStyle.PE_PanelItemViewRow,
                     gutter_opt, painter, self)
-            opt = QStyleOptionViewItem(option)
-            opt.rect = option.rect.adjusted(0, gutter, 0, 0)
-            super().drawRow(painter, opt, index)
-            if index.row() > 0:
-                painter.save()
-                painter.setPen(QPen(theme_qcolor(theme.nav_group_divider), 1))
-                y = option.rect.top() + gutter // 2
-                # Start the divider at the top-level chevron's left edge (its centre
-                # is nav_indent - nav_chevron_gap per drawBranches; minus the arrow
-                # half-width), not the row edge, so it lines up with the arrow column.
-                x0 = option.rect.left() + theme.nav_indent - theme.nav_chevron_gap - 3
-                painter.drawLine(x0, y, option.rect.right(), y)
-                painter.restore()
-        else:
-            super().drawRow(painter, option, index)
+
+        is_sel = bool(option.state & _st_sel)
+        hover_idx = getattr(self, '_hover_row_index', None)
+        is_hov = bool(hover_idx is not None and hover_idx.isValid() and hover_idx == index)
+
+        if is_sel or is_hov:
+            painter.save()
+            _aa = QPainter.RenderHint.Antialiasing if _PYSIDE6 else QPainter.Antialiasing
+            painter.setRenderHint(_aa, True)
+            pill = QRectF(row_rect).adjusted(4.0, 1.5, -4.0, -1.5)
+            if is_sel:
+                painter.setBrush(QBrush(theme_qcolor(theme.accent_soft)))
+                painter.setPen(QPen(theme_qcolor(theme.accent_border_soft), 1.0))
+            else:
+                painter.setBrush(QBrush(theme_qcolor(theme.surface_elevated)))
+                painter.setPen(Qt.PenStyle.NoPen if _PYSIDE6 else Qt.NoPen)
+            painter.drawRoundedRect(pill, 7.0, 7.0)
+            painter.restore()
+
+        opt = QStyleOptionViewItem(option)
+        opt.rect = row_rect
+        opt.state &= ~(_st_sel | _st_hov)
+        if is_sel or is_hov:
+            _CR = QPalette.ColorRole if _PYSIDE6 else QPalette
+            tc = theme_qcolor(theme.text_primary)
+            opt.palette.setColor(_CR.Text, tc)
+            opt.palette.setColor(_CR.WindowText, tc)
+        super().drawRow(painter, opt, index)
+
+        if is_root and index.row() > 0:
+            painter.save()
+            painter.setPen(QPen(theme_qcolor(theme.nav_group_divider), 1))
+            y = option.rect.top() + gutter // 2
+            x0 = option.rect.left() + theme.nav_indent - theme.nav_chevron_gap - 3
+            painter.drawLine(x0, y, option.rect.right(), y)
+            painter.restore()
 
     def drawBranches(self, painter, rect, index):
         """One clean chevron for expandable rows; no dotted connector lines or
@@ -1163,24 +1184,45 @@ class AssetNavTree(QTreeWidget):
         self._set_drop_highlight(False)
         super().dragLeaveEvent(event)
 
+    def _set_hover_index(self, idx):
+        new_p = QPersistentModelIndex(idx) if idx is not None and idx.isValid() else QPersistentModelIndex()
+        old_p = getattr(self, '_hover_row_index', QPersistentModelIndex())
+        if new_p == old_p:
+            return
+        self._hover_row_index = new_p
+        vp = self.viewport()
+        for p in (old_p, new_p):
+            if p.isValid():
+                r = self.visualRect(p)
+                if r.isValid():
+                    vp.update(0, r.top(), vp.width(), r.height())
+
+    def mouseMoveEvent(self, event):
+        pos = event.position().toPoint() if hasattr(event, 'position') else event.pos()
+        self._set_hover_index(self.indexAt(pos).siblingAtColumn(0))
+        super().mouseMoveEvent(event)
+
     def leaveEvent(self, event):
+        self._set_hover_index(None)
         self._clear_item_highlight()
         self._set_drop_highlight(False)
         super().leaveEvent(event)
 
     def clear(self):
         self._drop_highlight_item = None
+        self._hover_row_index = QPersistentModelIndex()
         super().clear()
 
     def _selection_style(self) -> str:
-        """SoulStory-aligned inset hover/selection pills synced to Houdini palette."""
+        """Keep item & branch backgrounds transparent so drawRow paints one unified pill."""
         if not _native_chrome():
             return ''
         return (
-            f'QTreeView::item {{ border-radius: {theme.radius_sm}; padding: 2px 6px; margin: 1px 0px; border: none; }}'
-            f'QTreeView::item:hover {{ background: {theme.surface_elevated}; }}'
-            'QTreeView::item:selected, QTreeView::item:selected:hover {'
-            f' background: {theme.accent_soft}; color: {theme.text_primary}; }}'
+            'QTreeView::branch, QTreeView::item { background: transparent; border: none; }'
+            'QTreeView::branch:hover, QTreeView::item:hover { background: transparent; }'
+            'QTreeView::branch:selected, QTreeView::item:selected, '
+            'QTreeView::branch:selected:hover, QTreeView::item:selected:hover '
+            '{ background: transparent; }'
         )
 
     def _set_drop_highlight(self, active: bool):

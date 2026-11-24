@@ -266,6 +266,45 @@ class Theme:
             f' border-radius: {self.radius_lg};'
         )
 
+    def info_card_style(self) -> str:
+        """Framed canvas card for inspector key/value grids."""
+        return (
+            f'QWidget#info_card {{'
+            f' background: {self.surface_canvas};'
+            f' border: 1px solid {self.border_subtle};'
+            f' border-radius: {self.radius_md};'
+            f'}}'
+        )
+
+    def inspector_list_style(self) -> str:
+        """Unified SoulStory list style for sidebar Versions, Presets, and Maps."""
+        return (
+            f'QListWidget {{'
+            f' background: {self.surface_canvas};'
+            f' border: 1px solid {self.border_subtle};'
+            f' border-radius: {self.radius_md};'
+            ' padding: 3px;'
+            ' outline: none;'
+            '}'
+            f'QListWidget::item {{'
+            f' border-radius: {self.radius_sm};'
+            ' padding: 4px 8px;'
+            ' margin: 1px 0px;'
+            ' border: 1px solid transparent;'
+            f' color: {self.text_secondary};'
+            '}'
+            f'QListWidget::item:hover:!selected {{'
+            f' background: {self.surface_elevated};'
+            f' color: {self.text_primary};'
+            '}'
+            f'QListWidget::item:selected, QListWidget::item:selected:hover {{'
+            f' background: {self.accent_soft};'
+            f' border: 1px solid {self.accent_border_soft};'
+            f' color: {self.text_primary};'
+            ' font-weight: 600;'
+            '}'
+        )
+
     def field_frame_style(self, focused: bool = False) -> str:
         """Wrapper frame for a chrome-less input. Qt has no `:focus-within`, so
         the focused edge is toggled by `main_panel._FieldFocusFrame`."""
