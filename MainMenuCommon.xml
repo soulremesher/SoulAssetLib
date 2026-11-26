@@ -16,6 +16,29 @@ except Exception as e:
     </subMenu>
     <subMenu id="soulassetlib_menu">
       <label>SoulAssetLib</label>
+      <scriptItem id="soulassetlib_quick_search">
+        <label>Quick Search Assets…</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    from soul_asset_browser.quick_search import show_quick_search
+    show_quick_search()
+except Exception as e:
+    hou.ui.displayMessage(f'SoulAssetLib — Quick Search: {e}', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+      <scriptItem id="soulassetlib_toggle_panel">
+        <label>Toggle Asset Browser Tab</label>
+        <scriptCode><![CDATA[
+import hou
+try:
+    from soul_asset_browser.pane_toggle import toggle_asset_browser
+    toggle_asset_browser(focus_search=True)
+except Exception as e:
+    hou.ui.displayMessage(f'SoulAssetLib — Toggle Asset Browser: {e}', severity=hou.severityType.Error)
+        ]]></scriptCode>
+      </scriptItem>
+      <separatorItem/>
       <scriptItem id="soulassetlib_open_asset_browser">
         <label>Asset Browser</label>
         <scriptCode><![CDATA[

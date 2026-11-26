@@ -161,6 +161,7 @@ _PREFERENCE_BINDINGS = (
         'displacement', 'ao', 'arm', 'opacity', 'emissive',
     ]),
     ('_substance_delete_archive', 'substance_delete_archive', False),
+    ('_shortcuts', 'shortcuts', {}),
 )
 
 _ELIDE_M = Qt.TextElideMode.ElideMiddle if _PYSIDE6 else Qt.ElideMiddle
@@ -8611,6 +8612,21 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             self._default_instance_method = DEFAULT_INSTANCE_METHOD
         if self._instancing_sop_mode not in SOP_MODE_VALUES:
             self._instancing_sop_mode = DEFAULT_SOP_MODE
+        from . import shortcuts as _shortcuts
+        self._shortcuts = _shortcuts.normalize_bindings(self._shortcuts)
+        try:
+            _shortcuts.apply_shortcuts(self._shortcuts)
+        except Exception:
+            pass
+
+    def _on_shortcuts_changed(self, bindings: dict):
+        from . import shortcuts as _shortcuts
+        self._shortcuts = _shortcuts.normalize_bindings(bindings)
+        try:
+            _shortcuts.apply_shortcuts(self._shortcuts)
+        except Exception:
+            pass
+        self._save_user_libs_config()
 
     def _prefs_dict(self) -> dict:
         cfg = {key: getattr(self, attr) for attr, key, _ in _PREFERENCE_BINDINGS}
@@ -9121,6 +9137,14 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         )
         sub_sec.addSpacing(theme.gap_sm)
         sub_sec.addWidget(self._pref_sub_delete_archive)
+
+        # ─── Shortcuts ───────────────────────────────────────────────────────
+        shortcuts_sec = _section(layout, 'Shortcuts')
+        from . import shortcuts as _shortcuts
+        self._shortcuts_widget = _shortcuts.make_shortcuts_prefs_section(
+            self._shortcuts, self._on_shortcuts_changed)
+        shortcuts_sec.addWidget(self._shortcuts_widget)
+        self._register_theme_restyle('shortcuts_prefs', self._shortcuts_widget._refresh_ui)
 
         # ─── Caching ─────────────────────────────────────────────────────────
         cache_sec = _section(layout, 'Caching')

@@ -59,3 +59,9 @@ try:
     _soul_register_hdas()
 except Exception:
     pass
+
+try:
+    from soul_asset_browser.shortcuts import install_startup_shortcuts as _soul_install_shortcuts
+    _soul_install_shortcuts()
+except Exception:
+    pass

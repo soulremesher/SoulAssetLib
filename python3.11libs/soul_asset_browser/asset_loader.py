@@ -2689,21 +2689,14 @@ class AssetLoader:
         except Exception:
             pass
 
-    def set_drop_screen_pos(self, pos, whole_object=False, component_default=True):
-        """Snapshot the network-space cursor position for node placement.
-
-        Called once at the start of a drop before any node creation.
-        Capturing early avoids stale reads — ``pane.cursorPosition()``
-        can drift once ``createNode()`` triggers internal event processing.
-        *whole_object* skips per-component targeting for this drop;
-        *component_default* is the preference Ctrl inverted (status hint only).
-        """
+    def _reset_drop_state(self, screen_pos=None, whole_object=False,
+                          component_default=True, net_pos=None):
         self._drop_light_target = None
-        self._drop_screen_pos = pos
+        self._drop_screen_pos = screen_pos
         self._drop_whole_object = whole_object
         self._drop_component_default = component_default
         self._drop_obj_component = None
-        self._drop_net_pos = None
+        self._drop_net_pos = net_pos
         self._cur_drop_pos = None
         self._drop_network_box = None
         self._drop_box_parent = None
@@ -2713,6 +2706,18 @@ class AssetLoader:
         self._drop_is_viewport = False
         self._drop_viewer = None
         self._world_drop_index = 0
+
+    def set_drop_screen_pos(self, pos, whole_object=False, component_default=True):
+        """Snapshot the network-space cursor position for node placement.
+
+        Called once at the start of a drop before any node creation.
+        Capturing early avoids stale reads — ``pane.cursorPosition()``
+        can drift once ``createNode()`` triggers internal event processing.
+        *whole_object* skips per-component targeting for this drop;
+        *component_default* is the preference Ctrl inverted (status hint only).
+        """
+        self._reset_drop_state(screen_pos=pos, whole_object=whole_object,
+                               component_default=component_default)
         try:
             pane = _network_editor_at_screen(pos)
         except Exception:
@@ -2734,6 +2739,17 @@ class AssetLoader:
                 self._drop_light_target = _network_node_at_cursor(pane, self._drop_net_pos)
                 self._drop_network_box = _network_box_at_cursor(
                     pane, self._drop_net_pos)
+            except Exception:
+                pass
+
+    def set_drop_net_pos(self, pane, pos):
+        """Pin an explicit network-space placement position and target pane."""
+        self._reset_drop_state(net_pos=pos)
+        _set_drop_pane(pane)
+        if pane is not None and pos is not None:
+            try:
+                self._drop_light_target = _network_node_at_cursor(pane, pos)
+                self._drop_network_box = _network_box_at_cursor(pane, pos)
             except Exception:
                 pass
 
