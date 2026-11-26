@@ -21,7 +21,11 @@ from .sop_modes import EXTERNAL, INTERNAL
 from .sop_modes import VALUES as SOP_MODE_VALUES
 from . import palette_interp
 from .libraries.user import is_vdb, pick_resolution, geo_ext_split
-from .renderers.base import MaterialBuilder, RendererUnavailableError, _set_parm
+from .renderers.base import (
+    MaterialBuilder, RendererUnavailableError, _set_parm,
+    detect_channel_from_path, is_mono_channel, is_normal_channel,
+    mtlx_image_config, configure_mtlx_normalmap_mikkt,
+)
 from . import debug_log
 from . import fs_utils
 
@@ -1181,25 +1185,28 @@ def _effective_bake_frame_range(entry: AssetEntry, src_abs: str):
 
 # Channels that carry non-colour (linear/raw) data.
 _DATA_CHANNELS = {
-    'normal', 'normalgl', 'nrm', 'nor', 'nrml', 'norm',
+    'normal', 'normalgl', 'normaldx', 'nrm', 'nor', 'nrml', 'norm', 'normalmap', 'normal_map',
     'bump', 'bmp', 'height', 'hgt',
     'roughness', 'rough', 'rgh',
     'metalness', 'metallic', 'metal', 'met',
     'ao', 'ambientocclusion', 'ambient_occlusion', 'occlusion', 'occ',
-    'arm', 'orm', 'rma', 'cavity', 'cav', 'transmission', 'trans', 'scatteringweight',
-    'opacity', 'alpha', 'transparency', 'mask', 'msk',
+    'arm', 'orm', 'rma', 'mr', 'mr_packed', 'roughness_ort', 'ort', 'puzzlematte',
+    'cavity', 'cav', 'thickness', 'thick', 'thk', 'curvature', 'curv',
+    'transmission', 'trans', 'scatteringweight',
+    'opacity', 'alpha', 'transparency', 'mask', 'msk', 'cutout',
     'displacement', 'disp', 'dp',
     'glossiness', 'gloss', 'gls',
     'specular', 'spec', 'spc', 'specularlevel', 'speclevel', 'specularweight',
     'sheenopacity', 'sheenweight', 'sheenopac', 'sheenroughness', 'sheenrough',
+    'coatweight', 'coatroughness', 'fuzzroughness', 'fuzzweight',
     'anisotropyangle', 'anisotropyrotation', 'anisorotation', 'anisoangle',
     'anisotropylevel', 'anisotropy', 'aniso', 'anisolevel',
 }
 # Channels that carry colour (sRGB) data.
 _COLOR_CHANNELS = {
-    'basecolor', 'base_color', 'albedo', 'diffuse', 'diff', 'color', 'col', 'bc',
-    'emissive', 'emission', 'emit', 'glow', 'translucency',
-    'sheencolor', 'sheen',
+    'basecolor', 'base_color', 'basecol', 'albedo', 'diffuse', 'diff', 'color', 'col', 'bc',
+    'emissive', 'emission', 'emit', 'glow', 'translucency', 'sss', 'subsurface',
+    'sheencolor', 'sheen', 'coatcolor', 'coat_color',
 }
 
 
@@ -1207,17 +1214,22 @@ def _detect_channel(entry) -> str:
     """Return a lower-case channel keyword from the entry name or its file path.
 
     Maps-mode entries are named 'AssetName — channel'; plain texture entries
-    are parsed by splitting the filename stem on separators and reading the
-    last token (same tail-first convention as the scanner).
+    are parsed by scanning tokens from the filename stem (skipping resolution /
+    UDIM suffixes like _4k or _1001) and falling back to the last token.
     """
-    stamped = entry.metadata.get('channel')
+    if entry is None:
+        return ''
+    stamped = (entry.metadata or {}).get('channel')
     if stamped:
         return str(stamped).lower()
     em = ' \u2014 '   # em-dash separator injected by _build_flat_entries
-    if em in entry.name:
+    if em in (entry.name or ''):
         return entry.name.split(em)[-1].strip().lower()
-    file_path = entry.metadata.get('file', '')
+    file_path = (entry.metadata or {}).get('file', '')
     if file_path:
+        inferred = detect_channel_from_path(file_path)
+        if inferred:
+            return inferred
         stem = os.path.splitext(os.path.basename(file_path))[0]
         tokens = re.split(r'[_\-\s]+', stem)
         if tokens:
@@ -2571,25 +2583,88 @@ def _canonical_pbr_channel(ch: str) -> str:
     return ch.lower().strip()
 
 
-def _ensure_cop_default_aov(node, aov_name: str = 'C') -> None:
-    """Ensure a Copernicus ``file`` COP node exposes a default ``C`` AOV output."""
+def _configure_cop_file_node(node, channel: str = '', file_path: str = '',
+                             default_aov: str = 'C') -> None:
+    """Configure a Copernicus ``file`` COP node's AOV layer and type (Mono vs RGB).
+
+    - Probes the image via ``addaovs`` so grayscale files that only carry a ``Y``
+      layer (no ``C`` layer) keep their real ``Y`` layer instead of warning on a
+      missing ``C`` layer. Falls back to *default_aov* (``'C'``) when the file
+      cannot be probed (e.g. missing/stub/tokenized paths).
+    - B&W / grayscale / scalar data maps (roughness, metalness, ao, height,
+      displacement, bump, opacity, gloss, specular, cavity, thickness, etc.)
+      are configured as **Mono** (``type1='float'``, ``raw1=1``).
+    - Color / normal / packed-RGB maps (basecolor/albedo/diffuse, normal,
+      emissive, arm/orm, translucency/sss, etc.) are configured as **RGB**
+      (``type1='vector'``), with ``raw1=1`` for linear/data maps and ``raw1=0``
+      for sRGB color maps.
+    """
     if node is None:
         return
     aovs_parm = node.parm('aovs')
     if aovs_parm is None:
         return
+
+    if not file_path:
+        fn_parm = node.parm('filename') or node.parm('file')
+        if fn_parm is not None:
+            with contextlib.suppress(Exception):
+                file_path = fn_parm.evalAsString()
+
+    mono = is_mono_channel(channel, file_path)
+    effective_ch = (channel or '').strip().lower() or detect_channel_from_path(file_path)
+    is_raw = mono or is_normal_channel(channel, file_path) or _is_data_channel(effective_ch, file_path)
+
     with contextlib.suppress(Exception):
+        # Probe the file's real AOV layers (e.g. 'Y' on mono EXRs vs 'C' on PNG/RGB)
+        addaovs = node.parm('addaovs')
+        if addaovs is not None:
+            aovs_parm.set(0)
+            with contextlib.suppress(Exception):
+                addaovs.pressButton()
+
         count = int(aovs_parm.eval())
         if count <= 0:
             aovs_parm.set(1)
             count = 1
+
         if count >= 1:
             enabled = node.parm('enabled1')
             if enabled is not None:
                 enabled.set(1)
             aov1 = node.parm('aov1')
             if aov1 is not None and not aov1.evalAsString():
-                aov1.set(aov_name)
+                aov1.set(default_aov)
+            type1 = node.parm('type1')
+            if type1 is not None:
+                # Copernicus file COP menu: 'float' = Mono, 'vector' = RGB
+                type1.set('float' if mono else 'vector')
+            raw1 = node.parm('raw1')
+            if raw1 is not None:
+                raw1.set(1 if is_raw else 0)
+
+
+def _ensure_cop_default_aov(node, aov_name: str = 'C', channel: str = '',
+                            file_path: str = '') -> None:
+    """Ensure a Copernicus ``file`` COP node exposes a properly typed AOV output."""
+    _configure_cop_file_node(node, channel=channel, file_path=file_path, default_aov=aov_name)
+
+
+def _attach_mtlx_normalmap(parent, tex_node):
+    """Create and wire a Karma MikkT-configured ``mtlxnormalmap`` downstream of *tex_node*."""
+    if parent is None or tex_node is None:
+        return None
+    nm_name = _safe_node_name(f'{tex_node.name()}_normalmap')
+    normalmap = parent.createNode('mtlxnormalmap', nm_name)
+    configure_mtlx_normalmap_mikkt(normalmap)
+    with contextlib.suppress(Exception):
+        normalmap.setInput(0, tex_node, 0)
+    with contextlib.suppress(Exception):
+        normalmap.setName(nm_name, unique_name=True)
+    with contextlib.suppress(Exception):
+        pos = tex_node.position()
+        normalmap.setPosition(hou.Vector2(float(pos[0]) + 3.0, float(pos[1])))
+    return normalmap
 
 
 class AssetLoader:
@@ -5963,7 +6038,7 @@ class AssetLoader:
                     if target_node.parm('singleimage') is not None:
                         with contextlib.suppress(Exception):
                             target_node.parm('singleimage').set(1)
-                    _ensure_cop_default_aov(target_node)
+                    _configure_cop_file_node(target_node, channel=_ch0, file_path=raw_path0)
                 if len(chosen_maps) == 1:
                     return target_node
                 chosen_maps = chosen_maps[1:]
@@ -6000,7 +6075,7 @@ class AssetLoader:
                     if node.parm('singleimage') is not None:
                         with contextlib.suppress(Exception):
                             node.parm('singleimage').set(1)
-                    _ensure_cop_default_aov(node)
+                    _configure_cop_file_node(node, channel=ch, file_path=raw_path)
                     with contextlib.suppress(Exception):
                         node.setName(node_name, unique_name=True)
                     if base_pos is not None:
@@ -6129,7 +6204,7 @@ class AssetLoader:
                     node_name = '{}_{}'.format(safe_base, _safe_node_name(ch))
                     tex_node = pwd.createNode(node_type, node_name)
                     self._set_tex_file(tex_node, 'karma', resolved, is_data, channel=ch)
-                    if node_type.startswith('kma_') and ch.lower() in ('normal', 'nor', 'normalmap'):
+                    if node_type.startswith('kma_') and is_normal_channel(ch, raw_path):
                         p_sig = tex_node.parm('signature')
                         if p_sig is not None:
                             p_sig.set('normals')
@@ -6147,6 +6222,8 @@ class AssetLoader:
                     else:
                         with contextlib.suppress(Exception):
                             tex_node.moveToGoodPosition()
+                    if node_type == 'mtlximage' and is_normal_channel(ch, raw_path):
+                        _attach_mtlx_normalmap(pwd, tex_node)
             return
 
     @staticmethod
@@ -11192,6 +11269,7 @@ class AssetLoader:
         resolved = file_path if use_absolute else self._relativize(file_path, allow_spaces=True)
         raw_name = os.path.splitext(os.path.basename(file_path))[0] or (entry.name if entry else 'image')
         safe_name = _safe_node_name(raw_name)
+        channel = _detect_channel(entry) if entry is not None else detect_channel_from_path(file_path)
 
         # Check if dropped onto an existing node with a file parameter
         if target_node is None:
@@ -11212,7 +11290,7 @@ class AssetLoader:
                 p = target_node.parm(pname)
                 if p is not None:
                     p.set(resolved)
-                    _ensure_cop_default_aov(target_node)
+                    _configure_cop_file_node(target_node, channel=channel, file_path=file_path)
                     return target_node
 
         with hou.undos.group('SoulAssetLib: Import Image to COP'):
@@ -11235,7 +11313,7 @@ class AssetLoader:
                 with contextlib.suppress(Exception):
                     node.parm('singleimage').set(1)
 
-            _ensure_cop_default_aov(node)
+            _configure_cop_file_node(node, channel=channel, file_path=file_path)
 
             drop_pos = self._drop_pos_in_network()
             if drop_pos is not None:
@@ -11314,24 +11392,33 @@ class AssetLoader:
 
     def _set_tex_file(self, node, matnet_type: str, file_path: str, is_data: bool,
                       set_colorspace: bool = True, channel: str = ''):
-        """Set the file path on a texture node, and its colour space when creating one."""
+        """Set the file path on a texture node, and its signature / colour space when creating one."""
         # an update retargets an existing node, so a hand-chosen colour space must survive it
         if matnet_type == 'karma':
             p_file = node.parm('file') or node.parm('filename')
             if p_file is not None:
                 p_file.set(file_path)
-            if set_colorspace:
-                if node.parm('filecolorspace') is not None:
-                    _set_parm(node, 'filecolorspace', 'Raw' if is_data else 'srgb_tx')
-                elif node.parm('sourceColorSpace') is not None:
+            is_kma = node.type().name().startswith('kma_')
+            if is_kma:
+                if set_colorspace and node.parm('sourceColorSpace') is not None:
                     _set_parm(node, 'sourceColorSpace', 'raw' if is_data else 'sRGB')
-            if node.type().name().startswith('kma_'):
                 p_sig = node.parm('signature')
                 if p_sig is not None:
-                    is_norm = (channel.lower() in ('normal', 'nor', 'normalmap')
+                    is_norm = (is_normal_channel(channel, file_path)
                                or (is_data and any(k in node.name().lower() for k in ('normal', 'nor'))))
                     if is_norm:
                         p_sig.set('normals')
+            else:
+                sig, cs = mtlx_image_config(channel, file_path)
+                if is_data and cs != 'Raw':
+                    cs = 'Raw'
+                if set_colorspace:
+                    if node.parm('signature') is not None:
+                        _set_parm(node, 'signature', sig)
+                    if node.parm('filecolorspace') is not None:
+                        _set_parm(node, 'filecolorspace', cs)
+                    elif node.parm('sourceColorSpace') is not None:
+                        _set_parm(node, 'sourceColorSpace', 'raw' if is_data else 'sRGB')
 
     def _load_texture_to_matnet(self, entry: AssetEntry, file_path: str,
                                  matnet_type: str, pwd):
@@ -11380,7 +11467,7 @@ class AssetLoader:
             safe_name = _safe_node_name(entry.name)
             with hou.undos.group('SoulAssetLib: Import Texture'):
                 tex_node  = pwd.createNode(node_type, safe_name)
-                self._set_tex_file(tex_node, matnet_type, file_path, is_data)
+                self._set_tex_file(tex_node, matnet_type, file_path, is_data, channel=channel)
 
                 # Re-apply the name. Some plugins (like Octane) have parameter callbacks
                 # that automatically rename the node to match the texture filename when
@@ -11401,6 +11488,9 @@ class AssetLoader:
                         tex_node.setPosition(hou.Vector2(c[0], c[1]))
                 except Exception:
                     pass
+
+                if node_type == 'mtlximage' and is_normal_channel(channel, file_path):
+                    _attach_mtlx_normalmap(pwd, tex_node)
 
         except Exception as e:
             hou.ui.displayMessage(
