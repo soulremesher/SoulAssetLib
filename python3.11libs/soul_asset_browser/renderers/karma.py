@@ -5,7 +5,7 @@ import hou
 
 from .base import (MaterialBuilder, classify_packed_red, _set_parm, _SSS_RADIUS,
                    _SCALAR_PARAM_MAP_OPENPBR, _COLOR_PARAM_MAP_OPENPBR,
-                   tex_node_name)
+                   tex_node_name, configure_mtlx_normalmap_mikkt)
 from typing import Dict, Optional, Tuple, Any
 
 # -----------------------------------------------------------------------
@@ -56,27 +56,27 @@ _CHANNEL_MAP: Dict[str, tuple] = {
     'diffuse':          (1,  True,  'color3'),
     'albedo':           (1,  True,  'color3'),
     'col':              (1,  True,  'color3'),
-    'roughness':        (6,  False, 'default'),
-    'metalness':        (3,  False, 'default'),
-    'metallic':         (3,  False, 'default'),
-    'specular':         (4,  False, 'default'),
-    'glossiness':       (6,  False, 'default'),
-    'opacity':          (38, False, 'default'),
-    'alpha':            (38, False, 'default'),
-    'mask':             (38, False, 'default'),
+    'roughness':        (6,  False, 'float'),
+    'metalness':        (3,  False, 'float'),
+    'metallic':         (3,  False, 'float'),
+    'specular':         (4,  False, 'float'),
+    'glossiness':       (6,  False, 'float'),
+    'opacity':          (38, False, 'float'),
+    'alpha':            (38, False, 'float'),
+    'mask':             (38, False, 'float'),
     'emissive':         (37, True,  'color3'),
     'emission':         (37, True,  'color3'),
     'sheencolor':       (23, True,  'color3'),
-    'sheenopacity':     (22, False, 'default'),
-    'sheenroughness':   (24, False, 'default'),
-    'scatteringweight': (17, False, 'default'),
+    'sheenopacity':     (22, False, 'float'),
+    'sheenroughness':   (24, False, 'float'),
+    'scatteringweight': (17, False, 'float'),
     'translucency':     (18, True,  'color3'),
     'transmission':     (11, True,  'color3'),
-    'anisotropylevel':  (8,  False, 'default'),
-    'anisotropyangle':  (9,  False, 'default'),
+    'anisotropylevel':  (8,  False, 'float'),
+    'anisotropyangle':  (9,  False, 'float'),
     'coatcolor':        (26, True,  'color3'),
-    'coatweight':       (25, False, 'default'),
-    'coatroughness':    (27, False, 'default'),
+    'coatweight':       (25, False, 'float'),
+    'coatroughness':    (27, False, 'float'),
 }
 
 
@@ -90,27 +90,27 @@ _CHANNEL_MAP_OPENPBR: Dict[str, tuple] = {
     'diffuse':          (1,  True,  'color3'),
     'albedo':           (1,  True,  'color3'),
     'col':              (1,  True,  'color3'),
-    'roughness':        (6,  False, 'default'),
-    'metalness':        (3,  False, 'default'),
-    'metallic':         (3,  False, 'default'),
-    'specular':         (4,  False, 'default'),
-    'glossiness':       (6,  False, 'default'),
-    'opacity':          (35, False, 'default'),
-    'alpha':            (35, False, 'default'),
-    'mask':             (35, False, 'default'),
+    'roughness':        (6,  False, 'float'),
+    'metalness':        (3,  False, 'float'),
+    'metallic':         (3,  False, 'float'),
+    'specular':         (4,  False, 'float'),
+    'glossiness':       (6,  False, 'float'),
+    'opacity':          (35, False, 'float'),
+    'alpha':            (35, False, 'float'),
+    'mask':             (35, False, 'float'),
     'emissive':         (34, True,  'color3'),
     'emission':         (34, True,  'color3'),
     'sheencolor':       (22, True,  'color3'),
-    'sheenopacity':     (21, False, 'default'),
-    'sheenroughness':   (23, False, 'default'),
-    'scatteringweight': (16, False, 'default'),
+    'sheenopacity':     (21, False, 'float'),
+    'sheenroughness':   (23, False, 'float'),
+    'scatteringweight': (16, False, 'float'),
     'translucency':     (17, True,  'color3'),
     'transmission':     (10, True,  'color3'),
-    'anisotropylevel':  (8,  False, 'default'),
+    'anisotropylevel':  (8,  False, 'float'),
     # anisotropyangle: dropped — see auxiliary mtlxopen_pbr_anisotropy if ever needed.
     'coatcolor':        (25, True,  'color3'),
-    'coatweight':       (24, False, 'default'),
-    'coatroughness':    (26, False, 'default'),
+    'coatweight':       (24, False, 'float'),
+    'coatroughness':    (26, False, 'float'),
 }
 
 _CHANNEL_LABELS: Dict[str, str] = {
@@ -934,6 +934,7 @@ class KarmaBuilder(MaterialBuilder):
                 nm_strength if nm_strength is not None else 1.0, 0.0, 5.0
             )
             normalmap = subnet.createNode('mtlxnormalmap', 'normal_map')
+            configure_mtlx_normalmap_mikkt(normalmap)
             normalmap.setInput(0, normal_tex, 0)
             normalmap.setInput(1, normal_scale, 0)
             normal_switch.setInput(1, normalmap, 0)

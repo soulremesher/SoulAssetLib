@@ -33,6 +33,171 @@ def _set_parm(node, name, val):
         node.parm(name).set(val)
 
 
+# -----------------------------------------------------------------------
+# Canonical PBR channel classification & MaterialX normal-map configuration
+# -----------------------------------------------------------------------
+
+#: Single-channel B&W / grayscale / scalar data maps (COPs: Mono, MtlX: float + Raw).
+MONO_CHANNELS = frozenset({
+    'roughness', 'rough', 'rgh',
+    'specular_roughness', 'spec_rough', 'specrough', 'specularroughness',
+    'metalness', 'metallic', 'metal', 'met',
+    'ao', 'ambientocclusion', 'ambient_occlusion', 'occlusion', 'occ',
+    'height', 'hgt', 'displacement', 'disp', 'dp',
+    'bump', 'bmp',
+    'opacity', 'alpha', 'transparency', 'mask', 'msk', 'cutout',
+    'glossiness', 'gloss', 'gls',
+    'specular', 'spec', 'spc', 'specularlevel', 'speclevel', 'specularweight',
+    'cavity', 'cav',
+    'thickness', 'thick', 'thk',
+    'sheenopacity', 'sheenweight', 'sheenopac', 'sheenroughness', 'sheenrough',
+    'anisotropyangle', 'anisotropyrotation', 'anisorotation', 'anisoangle',
+    'anisotropylevel', 'anisotropy', 'aniso', 'anisolevel',
+    'scatteringweight', 'coatweight', 'coatroughness',
+    'curvature', 'curv', 'fuzzroughness', 'fuzzweight',
+})
+
+#: Tangent/object-space normal maps (COPs: RGB + Raw, MtlX: vector3 + Raw + MikkT normalmap).
+NORMAL_CHANNELS = frozenset({
+    'normal', 'normalgl', 'normaldx', 'nor', 'nrm', 'nrml', 'norm',
+    'normalmap', 'normal_map', 'tangent_normal', 'normals', 'bump_normal',
+})
+
+#: Packed multi-channel linear RGB data maps (COPs: RGB + Raw, MtlX: color3 + Raw).
+PACKED_RGB_DATA_CHANNELS = frozenset({
+    'arm', 'orm', 'rma', 'mr', 'mr_packed', 'roughness_ort', 'ort', 'puzzlematte',
+})
+
+#: Color maps (COPs: RGB, MtlX: color3 + sRGB/default unless linear EXR/HDR/TX).
+COLOR_CHANNELS = frozenset({
+    'basecolor', 'base_color', 'basecol', 'albedo', 'diffuse', 'diff', 'color', 'col', 'bc',
+    'emissive', 'emission', 'emit', 'glow',
+    'translucency', 'sss', 'subsurface', 'subsurfacecolor', 'subsurface_color',
+    'transmission', 'trans',
+    'sheencolor', 'sheen', 'coatcolor', 'coat_color',
+})
+
+_ALL_KNOWN_CHANNELS = (
+    MONO_CHANNELS | NORMAL_CHANNELS | PACKED_RGB_DATA_CHANNELS | COLOR_CHANNELS
+)
+
+_SKIP_SUFFIX_RE = re.compile(
+    r'^(?:\d+k|\d+x\d+|\d{3,4}|lod\d+|udim|tx|v\d+|var\d+|8bit|16bit|32bit)$',
+    re.IGNORECASE,
+)
+
+#: Houdini 22 node preset recipe for Karma MikkT tangent-space normal maps on mtlxnormalmap.
+KARMA_MIKKT_NORMALMAP_RECIPE = 'sidefx::recipe::vop/mtlxnormalmap::karma_mikkt_normal_map'
+
+
+def detect_channel_from_path(file_path: str) -> str:
+    """Return a known lower-case PBR channel token inferred from *file_path*, or ''."""
+    if not file_path:
+        return ''
+    stem = os.path.splitext(os.path.basename(file_path))[0]
+    tokens = [t.lower() for t in re.split(r'[_\-\s.]+', stem) if t]
+    # Check compound adjacent pairs first (e.g. base_color, ambient_occlusion, normal_map)
+    for i in range(len(tokens) - 1, 0, -1):
+        pair = f'{tokens[i - 1]}_{tokens[i]}'
+        if pair in _ALL_KNOWN_CHANNELS:
+            return pair
+    # Scan right-to-left skipping resolution/UDIM/LOD tokens (e.g. _4k, _1001, _LOD0)
+    for tok in reversed(tokens):
+        if tok in _ALL_KNOWN_CHANNELS:
+            return tok
+        if _SKIP_SUFFIX_RE.match(tok):
+            continue
+    return ''
+
+
+def _resolve_channel(channel: str, file_path: str = '') -> str:
+    ch = (channel or '').strip().lower()
+    if ch in _ALL_KNOWN_CHANNELS:
+        return ch
+    if file_path:
+        inferred = detect_channel_from_path(file_path)
+        if inferred:
+            return inferred
+    return ch
+
+
+def is_normal_channel(channel: str, file_path: str = '') -> bool:
+    """Return True when *channel* / *file_path* represents a normal map."""
+    ch = _resolve_channel(channel, file_path)
+    return ch in NORMAL_CHANNELS
+
+
+def is_mono_channel(channel: str, file_path: str = '') -> bool:
+    """Return True when *channel* / *file_path* is a single-channel B&W/scalar data map."""
+    ch = _resolve_channel(channel, file_path)
+    if ch in NORMAL_CHANNELS or ch in COLOR_CHANNELS or ch in PACKED_RGB_DATA_CHANNELS:
+        return False
+    return ch in MONO_CHANNELS
+
+
+def mtlx_image_config(channel: str, file_path: str = '', colorspace_override: str = ''):
+    """Return ``(signature, filecolorspace)`` for an ``mtlximage`` node.
+
+    - Normal maps: ``('vector3', 'Raw')``
+    - B&W / scalar data maps: ``('default', 'Raw')`` (Houdini's ``mtlximage`` token
+      for the ``Float`` / ``ND_image_float`` signature)
+    - Packed RGB data maps (ARM/ORM/RMA/etc.): ``('color3', 'Raw')``
+    - Color maps (or unknown): ``('color3', 'srgb_tx')`` (or ``'Raw'`` for .exr/.hdr/.tx)
+    """
+    ch = _resolve_channel(channel, file_path)
+    if ch in NORMAL_CHANNELS:
+        return 'vector3', (colorspace_override or 'Raw')
+    if ch in MONO_CHANNELS:
+        return 'default', (colorspace_override or 'Raw')
+    if ch in PACKED_RGB_DATA_CHANNELS:
+        return 'color3', (colorspace_override or 'Raw')
+    ext = os.path.splitext(file_path or '')[1].lower()
+    default_cs = 'Raw' if ext in ('.exr', '.hdr', '.tx') else 'srgb_tx'
+    return 'color3', (colorspace_override or default_cs)
+
+
+def configure_mtlx_normalmap_mikkt(node) -> bool:
+    """Apply the Karma MikkT Normal Map preset to *node* and enable ``karma_mikkt``.
+
+    Uses Houdini 22's built-in ``sidefx::recipe::vop/mtlxnormalmap::karma_mikkt_normal_map``
+    node preset recipe when available, falling back to adding the ``Karma`` folder and
+    ``karma_mikkt`` toggle spare parameter directly. Sets ``karma_mikkt`` to ``1``.
+    """
+    if node is None:
+        return False
+    try:
+        import hou
+    except Exception:
+        hou = None
+
+    if hou is not None and hasattr(hou, 'data') and hasattr(hou.data, 'applyNodePresetRecipe'):
+        with contextlib.suppress(Exception):
+            hou.data.applyNodePresetRecipe(KARMA_MIKKT_NORMALMAP_RECIPE, node)
+
+    p_mikkt = node.parm('karma_mikkt')
+    if p_mikkt is None and hou is not None:
+        with contextlib.suppress(Exception):
+            ptg = node.parmTemplateGroup()
+            if ptg.find('karma_mikkt') is None:
+                karma_folder = hou.FolderParmTemplate(
+                    'materialx_1', 'Karma', folder_type=hou.folderType.Tabs
+                )
+                karma_folder.addParmTemplate(
+                    hou.ToggleParmTemplate(
+                        'karma_mikkt', 'MikkT Tangent Space', default_value=True
+                    )
+                )
+                ptg.append(karma_folder)
+                node.setParmTemplateGroup(ptg)
+            p_mikkt = node.parm('karma_mikkt')
+
+    if p_mikkt is not None:
+        with contextlib.suppress(Exception):
+            p_mikkt.set(1)
+            return True
+    return False
+
+
 _TEX_NAME_FROM_FILE = False
 
 
