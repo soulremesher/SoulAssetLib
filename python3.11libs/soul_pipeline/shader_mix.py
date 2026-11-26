@@ -2161,7 +2161,7 @@ def export_presets(output_dir=None):
         material_networks.save([sub_edge], edge_json)
         staging_net.saveItemsToFile((sub_edge,), str(edge_cpio))
 
-        return {
+        result = {
             "normal_json": str(normal_json),
             "normal_cpio": str(normal_cpio),
             "edge_json": str(edge_json),
@@ -2170,8 +2170,41 @@ def export_presets(output_dir=None):
     finally:
         staging_net.destroy()
 
+    from soul_pipeline import universal_shaders
+    result.update(universal_shaders.export_universal_shader_presets(out_dir))
+    return result
+
 
 def export_preset(output_dir=None):
     """Backwards-compatible wrapper calling export_presets."""
     res = export_presets(output_dir)
     return res["normal_json"], res["normal_cpio"]
+
+
+def list_builtin_presets(output_dir=None):
+    """Return metadata for all built-in material-network presets in `presets/`."""
+    from soul_pipeline import universal_shaders
+
+    out_dir = universal_shaders.presets_dir(output_dir)
+    mix_specs = (
+        ("shadermix_normal", "ShaderMixNormal", "ShaderMix Normal", "ShaderMixNormal.json", "ShaderMixNormal.cpio"),
+        ("shadermix_edgewear", "ShaderMixEdgeWear", "ShaderMix EdgeWear", "ShaderMixEdgeWear.json", "ShaderMixEdgeWear.cpio"),
+    )
+    rows = []
+    for key, name, label, jname, cname in mix_specs:
+        jp = out_dir / jname
+        cp = out_dir / cname
+        rows.append({
+            "key": key,
+            "name": name,
+            "label": label,
+            "category": "shader_mix",
+            "json_path": str(jp),
+            "cpio_path": str(cp),
+            "exists": jp.is_file() and cp.is_file(),
+        })
+    for row in universal_shaders.list_universal_shader_presets(out_dir):
+        item = dict(row)
+        item["category"] = "universal_shader"
+        rows.append(item)
+    return rows
