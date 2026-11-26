@@ -51,6 +51,11 @@
 - **In-Place Card Updates**: Drag edited nodes from Houdini's network editor onto an existing card and confirm **Update** to increment its revision and back up the prior version—without losing asset identity or overwriting unrelated cards. Native `.hda`/`.otl` cards stage and validate updated operator definitions safely.
 - **External Media Policy**: Geometry/USD references (`bgeo`/`bgeo.sc`, `.usd*`) retain their authored parameter paths rather than silently rewriting or duplicating source caches.
 
+### COPs & MaterialX PBR Node Setup & Universal Auto-Shader Presets
+- **COPs PBR Texture Configuration**: Dropped B&W/scalar data maps (roughness, metallic, displacement, AO, opacity, etc.) are configured as `mono` AOVs with `Y`-layer preservation on Y-only EXRs, while color, normal, and packed ARM maps use `RGB`.
+- **MaterialX `mtlximage` PBR Setup**: Automatically sets `color3` for color maps, `float` + `Raw` for scalar data maps, and `vector3` + `Raw` for normal maps wired into `mtlxnormalmap` using Houdini's MikkT preset (`karma_mikkt=1`).
+- **Universal Auto-Shader Presets (`presets/`)**: Ships ready-to-drop Karma/MaterialX auto-shader presets—`UniversalShaderKarmaHex`, `UniversalShaderKarmaHexTriplanar`, and `UniversalShaderMtlxImage`—for instant shader creation and texture auto-wiring.
+
 ### HDA Discovery & Houdini Recipes
 - **Automatic Library HDA Registration**: Recursively indexes `.hda`, `.hdalc`, `.hdanc`, `.otl`, `.otllc`, and `.otlnc` files within enabled libraries using a bounded startup walk budget plus background scan completion.
 - **Exact Definition Selection & Recipes**: Loading an HDA card selects that exact file's definition so stale same-named operators in other libraries do not shadow it. Houdini Data recipe libraries install into Houdini's native Recipes menus.
@@ -151,7 +156,7 @@ SoulAssetLib/
 ├── user_libraries.template.json     # Clean template for user library definitions
 ├── docs/                            # POLYHAVEN.md and TESTING.md
 ├── otls/                            # SOUL_Karma_Preview.hda
-├── presets/                         # ShaderMix shader & edge-wear presets
+├── presets/                         # ShaderMix, edge-wear & universal auto-shader presets
 ├── python_panels/                   # SoulAssetBrowser.pypanel definition
 ├── scripts/                         # Houdini startup script (456.py)
 ├── tests/                           # Unit & Houdini integration test suites
