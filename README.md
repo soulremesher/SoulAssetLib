@@ -43,7 +43,7 @@
   - Press **`Enter`** (or click a result) to enter Houdini's interactive ready-to-place node cursor (`selectPosition`) and drop the asset directly where you click in the Network Editor.
   - Press **`Ctrl+Enter`** to jump straight to the full Asset Browser filtered by your query.
 - **Smart Tab Toggle (`Alt+Shift+A`)**: Flips between `SoulAssetLib` and whichever tab you had open previously in that pane (such as the Parameter Interface), focusing the search bar when switching in—or opening/raising a floating window if the panel isn't docked.
-- **Multi-Combo Shortcut Manager**: Configurable under **Preferences → Shortcuts** (supporting multiple key combinations per action, per-action & **Reset All to Default**, and inline conflict warnings for duplicate bindings or SoulShot keys `Alt+Q`/`Alt+W`/`Alt+E`).
+- **Global Shortcut Settings**: Both shortcuts are registered globally across Houdini panes via `QApplication` event filtering and can be rebound (click to record, `Backspace`/`Delete` to clear, **Reset** to restore defaults) under **Preferences → Shortcuts**, with inline conflict warnings against SoulShot (`Alt+Q`/`Alt+W`/`Alt+E`).
 
 ### Native Snapshots, Presets & Card Updates
 - **Exact Native Houdini Snapshots**: Save and restore shader networks, wrangle setups, node presets, ramps (preserving full keys, colors, and interpolation), multiparms, expressions, animation, hidden parameters, spare templates, and unexpanded variables.

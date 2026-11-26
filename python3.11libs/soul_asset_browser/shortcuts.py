@@ -1,4 +1,4 @@
-"""Custom multi-combo shortcut registry, Houdini dispatcher, and Preferences UI."""
+"""Custom shortcut registry, QApplication event-filter dispatcher, and Preferences UI."""
 from __future__ import annotations
 
 import json
@@ -12,7 +12,7 @@ class ShortcutAction:
     id: str
     label: str
     description: str
-    defaults: Tuple[str, ...]
+    default: str
 
 
 # Default bindings intentionally avoid standard Houdini keys and SoulShot's Alt+Q/W/E.
@@ -21,43 +21,13 @@ SHORTCUT_ACTIONS: Tuple[ShortcutAction, ...] = (
         id='quick_search',
         label='Quick Search Assets',
         description='Open an FX-Console-style asset search palette at the cursor to place assets directly into the network.',
-        defaults=('Ctrl+Shift+Space',),
+        default='Ctrl+Shift+Space',
     ),
     ShortcutAction(
         id='toggle_panel',
         label='Toggle Asset Browser Tab',
         description='Flip between SoulAssetLib and the tab you had open previously (e.g. Parameter Interface).',
-        defaults=('Alt+Shift+A',),
-    ),
-    ShortcutAction(
-        id='open_floating_browser',
-        label='Open Floating Asset Browser',
-        description='Open or raise a floating SoulAssetLib window.',
-        defaults=(),
-    ),
-    ShortcutAction(
-        id='save_incremental',
-        label='Save Incremental [Soul]',
-        description='Save an incremental version of the current .hip scene.',
-        defaults=(),
-    ),
-    ShortcutAction(
-        id='project_vars',
-        label='Project Variables & File Links',
-        description='Open the Project Variables & File Link Manager dialog.',
-        defaults=(),
-    ),
-    ShortcutAction(
-        id='relink_files',
-        label='Relink Files',
-        description='Open the Relink Files dialog.',
-        defaults=(),
-    ),
-    ShortcutAction(
-        id='collect_files',
-        label='Collect Files',
-        description='Open the Collect Files dialog.',
-        defaults=(),
+        default='Alt+Shift+A',
     ),
 )
 
@@ -89,7 +59,7 @@ _KEY_ALIASES = {
     'esc': 'Escape',
     'escape': 'Escape',
     'tab': 'Tab',
-    'backtab': 'Backtab',
+    'backtab': 'Tab',
     'backspace': 'Backspace',
     'del': 'Delete',
     'delete': 'Delete',
@@ -114,9 +84,9 @@ _KEY_ALIASES = {
 }
 
 
-def default_shortcuts() -> Dict[str, List[str]]:
-    """Return a fresh dict of default shortcut lists keyed by action id."""
-    return {action.id: list(action.defaults) for action in SHORTCUT_ACTIONS}
+def default_shortcuts() -> Dict[str, str]:
+    """Return a fresh dict of default shortcut strings keyed by action id."""
+    return {action.id: action.default for action in SHORTCUT_ACTIONS}
 
 
 def normalize_combo(combo: str) -> str:
@@ -127,7 +97,6 @@ def normalize_combo(combo: str) -> str:
     if not text:
         return ''
 
-    # Preserve a literal trailing '+' (e.g. 'Ctrl++').
     trailing_plus = text.endswith('++') or text == '+'
     if text == '+':
         return '+'
@@ -166,59 +135,49 @@ def normalize_combo(combo: str) -> str:
     return '+'.join(ordered_mods + [norm_key])
 
 
-def normalize_bindings(raw: Optional[dict]) -> Dict[str, List[str]]:
-    """Merge user-saved shortcut dict with defaults, deduplicating combos per action."""
+def normalize_bindings(raw: Optional[dict]) -> Dict[str, str]:
+    """Merge user-saved shortcut dict with defaults (supporting legacy list values)."""
     defaults = default_shortcuts()
     if not isinstance(raw, dict):
         return defaults
 
-    out: Dict[str, List[str]] = {}
+    out: Dict[str, str] = {}
     for action in SHORTCUT_ACTIONS:
         if action.id not in raw:
-            out[action.id] = list(defaults[action.id])
+            out[action.id] = defaults[action.id]
             continue
         val = raw[action.id]
-        if isinstance(val, str):
-            items = [val]
-        elif isinstance(val, (list, tuple)):
-            items = list(val)
+        if isinstance(val, (list, tuple)):
+            first = next((normalize_combo(item) for item in val if normalize_combo(item)), '')
+            out[action.id] = first
+        elif isinstance(val, str):
+            out[action.id] = normalize_combo(val)
         else:
-            items = list(defaults[action.id])
-        seen = set()
-        cleaned: List[str] = []
-        for item in items:
-            norm = normalize_combo(item)
-            if norm and norm not in seen:
-                seen.add(norm)
-                cleaned.append(norm)
-        out[action.id] = cleaned
+            out[action.id] = defaults[action.id]
     return out
 
 
-def detect_conflicts(bindings: Dict[str, List[str]]) -> Dict[str, List[str]]:
+def detect_conflicts(bindings: Dict[str, str]) -> Dict[str, List[str]]:
     """Return human-readable conflict warnings keyed by action_id."""
     warnings: Dict[str, List[str]] = {}
     owners: Dict[str, List[str]] = {}
     for action in SHORTCUT_ACTIONS:
-        for combo in bindings.get(action.id, ()):
-            norm = normalize_combo(combo)
-            if not norm:
-                continue
+        norm = normalize_combo(bindings.get(action.id, ''))
+        if norm:
             owners.setdefault(norm, []).append(action.id)
 
     for action in SHORTCUT_ACTIONS:
+        norm = normalize_combo(bindings.get(action.id, ''))
+        if not norm:
+            continue
         action_warnings: List[str] = []
-        for combo in bindings.get(action.id, ()):
-            norm = normalize_combo(combo)
-            if not norm:
-                continue
-            reserved_owner = RESERVED_EXTERNAL_SHORTCUTS.get(norm)
-            if reserved_owner:
-                action_warnings.append(f'{norm} conflicts with {reserved_owner}')
-            other_ids = [aid for aid in owners.get(norm, ()) if aid != action.id]
-            if other_ids:
-                names = ', '.join(_ACTION_MAP[aid].label for aid in other_ids)
-                action_warnings.append(f'{norm} is also bound to {names}')
+        reserved_owner = RESERVED_EXTERNAL_SHORTCUTS.get(norm)
+        if reserved_owner:
+            action_warnings.append(f'{norm} conflicts with {reserved_owner}')
+        other_ids = [aid for aid in owners.get(norm, ()) if aid != action.id]
+        if other_ids:
+            names = ', '.join(_ACTION_MAP[aid].label for aid in other_ids)
+            action_warnings.append(f'{norm} is also bound to {names}')
         if action_warnings:
             warnings[action.id] = action_warnings
     return warnings
@@ -229,7 +188,7 @@ def _default_config_path() -> str:
     return os.path.join(pkg_root, 'user_libraries.json')
 
 
-def load_shortcuts_from_config(config_path: Optional[str] = None) -> Dict[str, List[str]]:
+def load_shortcuts_from_config(config_path: Optional[str] = None) -> Dict[str, str]:
     """Load shortcut bindings from user_libraries.json (falling back to defaults)."""
     path = config_path or _default_config_path()
     try:
@@ -253,203 +212,69 @@ def run_action(action_id: str) -> bool:
         from .pane_toggle import toggle_asset_browser
         toggle_asset_browser(focus_search=True)
         return True
-    if action_id == 'open_floating_browser':
-        from .pane_toggle import open_floating_browser
-        open_floating_browser()
-        return True
-    if action_id == 'save_incremental':
-        from soul_tools.save_incremental import save_incremental
-        save_incremental()
-        return True
-    if action_id == 'project_vars':
-        from soul_tools.project_vars_ui import show
-        show()
-        return True
-    if action_id == 'relink_files':
-        from soul_pipeline.dialog import show
-        show('relink')
-        return True
-    if action_id == 'collect_files':
-        from soul_pipeline.dialog import show
-        show('collect')
-        return True
     return False
 
 
 # ---------------------------------------------------------------------------
-# Lazy Qt integration & live QShortcut management
+# Lazy Qt integration & QApplication event-filter shortcut manager
 # ---------------------------------------------------------------------------
 
 def _import_qt():
     try:
-        from PySide6.QtCore import Qt, QEvent, QTimer, Signal
-        from PySide6.QtGui import QKeySequence, QShortcut
+        from PySide6.QtCore import Qt, QEvent, QObject, QTimer, Signal
+        from PySide6.QtGui import QKeySequence
         from PySide6.QtWidgets import (
-            QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-            QVBoxLayout, QWidget,
+            QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel,
+            QLineEdit, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
         )
         pyside6 = True
     except ImportError:
-        from PySide2.QtCore import Qt, QEvent, QTimer, Signal
+        from PySide2.QtCore import Qt, QEvent, QObject, QTimer, Signal
         from PySide2.QtGui import QKeySequence
         from PySide2.QtWidgets import (
-            QApplication, QHBoxLayout, QLabel, QPushButton, QShortcut,
-            QSizePolicy, QVBoxLayout, QWidget,
+            QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel,
+            QLineEdit, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
         )
         pyside6 = False
     return {
         'pyside6': pyside6,
         'Qt': Qt,
         'QEvent': QEvent,
+        'QObject': QObject,
         'QTimer': QTimer,
         'Signal': Signal,
         'QKeySequence': QKeySequence,
-        'QShortcut': QShortcut,
+        'QAbstractSpinBox': QAbstractSpinBox,
         'QApplication': QApplication,
+        'QComboBox': QComboBox,
         'QHBoxLayout': QHBoxLayout,
         'QLabel': QLabel,
+        'QLineEdit': QLineEdit,
+        'QPlainTextEdit': QPlainTextEdit,
         'QPushButton': QPushButton,
-        'QSizePolicy': QSizePolicy,
+        'QTextEdit': QTextEdit,
         'QVBoxLayout': QVBoxLayout,
         'QWidget': QWidget,
     }
 
 
-_MANAGER = None
-_STARTUP_RETRY_COUNT = 0
-_MAX_STARTUP_RETRIES = 20
-
-
-def _houdini_main_window():
+def _is_qt_valid(obj) -> bool:
+    if obj is None:
+        return False
     try:
-        import hou
-        if not hou.isUIAvailable():
-            return None
-        return hou.qt.mainWindow()
-    except Exception:
-        return None
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except ImportError:
+        try:
+            from shiboken2 import isValid
+            return bool(isValid(obj))
+        except ImportError:
+            return True
 
 
-class ShortcutManager:
-    """Owns live application-wide QShortcuts bound to Houdini's main window."""
-
-    def __init__(self):
-        self._shortcuts: list = []
-        self._bindings: Dict[str, List[str]] = default_shortcuts()
-        self._suspended: bool = False
-
-    def clear(self) -> None:
-        for sc in self._shortcuts:
-            try:
-                sc.setEnabled(False)
-                sc.deleteLater()
-            except Exception:
-                pass
-        self._shortcuts.clear()
-
-    def apply(self, bindings: Optional[dict], parent=None) -> bool:
-        self._bindings = normalize_bindings(bindings)
-        self.clear()
-        host = parent or _houdini_main_window()
-        if host is None:
-            return False
+def _key_event_to_combo(ev, qt=None) -> str:
+    if qt is None:
         qt = _import_qt()
-        Qt = qt['Qt']
-        QKeySequence = qt['QKeySequence']
-        QShortcut = qt['QShortcut']
-        ctx = Qt.ShortcutContext.ApplicationShortcut if qt['pyside6'] else Qt.ApplicationShortcut
-        for action in SHORTCUT_ACTIONS:
-            for combo in self._bindings.get(action.id, ()):
-                seq = QKeySequence(combo)
-                if seq.isEmpty():
-                    continue
-                sc = QShortcut(seq, host)
-                sc.setContext(ctx)
-                sc.setEnabled(not self._suspended)
-                sc.activated.connect(lambda aid=action.id: run_action(aid))
-                self._shortcuts.append(sc)
-        return True
-
-    def suspend(self) -> None:
-        self._suspended = True
-        for sc in self._shortcuts:
-            try:
-                sc.setEnabled(False)
-            except Exception:
-                pass
-
-    def resume(self) -> None:
-        self._suspended = False
-        for sc in self._shortcuts:
-            try:
-                sc.setEnabled(True)
-            except Exception:
-                pass
-
-
-def get_shortcut_manager() -> ShortcutManager:
-    global _MANAGER
-    try:
-        import hou
-        mgr = getattr(hou.session, '_soul_shortcut_manager', None)
-        if mgr is not None:
-            _MANAGER = mgr
-            return mgr
-    except Exception:
-        pass
-    if _MANAGER is None:
-        _MANAGER = ShortcutManager()
-    try:
-        import hou
-        hou.session._soul_shortcut_manager = _MANAGER
-    except Exception:
-        pass
-    return _MANAGER
-
-
-def apply_shortcuts(bindings: Optional[dict], parent=None) -> bool:
-    return get_shortcut_manager().apply(bindings, parent=parent)
-
-
-def suspend_shortcuts() -> None:
-    get_shortcut_manager().suspend()
-
-
-def resume_shortcuts() -> None:
-    get_shortcut_manager().resume()
-
-
-def install_startup_shortcuts() -> None:
-    """Install shortcuts at Houdini startup, retrying briefly until mainWindow exists."""
-    global _STARTUP_RETRY_COUNT
-    try:
-        import hou
-        if not hou.isUIAvailable():
-            return
-    except Exception:
-        return
-
-    bindings = load_shortcuts_from_config()
-    if apply_shortcuts(bindings):
-        _STARTUP_RETRY_COUNT = 0
-        return
-
-    if _STARTUP_RETRY_COUNT >= _MAX_STARTUP_RETRIES:
-        return
-    _STARTUP_RETRY_COUNT += 1
-    try:
-        qt = _import_qt()
-        qt['QTimer'].singleShot(500, install_startup_shortcuts)
-    except Exception:
-        pass
-
-
-# ---------------------------------------------------------------------------
-# Preferences UI widgets (constructed lazily inside Houdini/Qt)
-# ---------------------------------------------------------------------------
-
-def _key_event_to_combo(ev) -> str:
-    qt = _import_qt()
     Qt = qt['Qt']
     QKeySequence = qt['QKeySequence']
     key = ev.key()
@@ -457,7 +282,7 @@ def _key_event_to_combo(ev) -> str:
         Qt.Key.Key_Control if qt['pyside6'] else Qt.Key_Control,
         Qt.Key.Key_Shift if qt['pyside6'] else Qt.Key_Shift,
         Qt.Key.Key_Alt if qt['pyside6'] else Qt.Key_Alt,
-        Qt.Key.Key_AltGr if qt['pyside6'] else Qt.Key_AltGr,
+        Qt.Key.Key_AltGr if qt['pyside6'] else Qt.AltGr,
         Qt.Key.Key_Meta if qt['pyside6'] else Qt.Key_Meta,
         Qt.Key.Key_Super_L if qt['pyside6'] else Qt.Key_Super_L,
         Qt.Key.Key_Super_R if qt['pyside6'] else Qt.Key_Super_R,
@@ -493,6 +318,206 @@ def _key_event_to_combo(ev) -> str:
     return normalize_combo('+'.join(parts))
 
 
+def _combo_allowed_in_text_input(combo: str) -> bool:
+    """Modifier shortcuts (Ctrl/Alt/Meta) and F-keys work globally; plain keys don't hijack typing."""
+    if any(mod in combo for mod in ('Ctrl+', 'Alt+', 'Meta+')):
+        return True
+    base = combo.split('+')[-1]
+    return base.startswith('F') and base[1:].isdigit()
+
+
+_MANAGER = None
+_STARTUP_RETRY_COUNT = 0
+_MAX_STARTUP_RETRIES = 20
+
+
+class ShortcutManager:
+    """Owns an application-wide QObject event filter installed on QApplication."""
+
+    def __init__(self):
+        self._bindings: Dict[str, str] = default_shortcuts()
+        self._combo_to_action: Dict[str, str] = {}
+        self._suspended: bool = False
+        self._filter = None
+        self._app = None
+        self._pending = set()
+        self._rebuild_map()
+
+    def _rebuild_map(self) -> None:
+        self._combo_to_action = {
+            combo: action.id
+            for action in SHORTCUT_ACTIONS
+            if (combo := normalize_combo(self._bindings.get(action.id, '')))
+        }
+
+    def _remove_filter(self) -> None:
+        if self._app is not None and _is_qt_valid(self._filter):
+            try:
+                self._app.removeEventFilter(self._filter)
+            except Exception:
+                pass
+        try:
+            import hou
+            old = getattr(hou.session, '_soul_shortcut_filter', None)
+            if old is not None and old is not self._filter and self._app is not None and _is_qt_valid(old):
+                self._app.removeEventFilter(old)
+            hou.session._soul_shortcut_filter = None
+        except Exception:
+            pass
+        self._filter = None
+
+    def _ensure_filter(self, app=None) -> bool:
+        qt = _import_qt()
+        target_app = app or qt['QApplication'].instance()
+        if target_app is None:
+            return False
+        if self._app is target_app and _is_qt_valid(self._filter):
+            return True
+
+        self._remove_filter()
+        QObject = qt['QObject']
+        QEvent = qt['QEvent']
+        QTimer = qt['QTimer']
+        _SC_OVR = QEvent.Type.ShortcutOverride if qt['pyside6'] else QEvent.ShortcutOverride
+        _KEY_PRESS = QEvent.Type.KeyPress if qt['pyside6'] else QEvent.KeyPress
+        _INPUT_TYPES = (
+            qt['QLineEdit'],
+            qt['QTextEdit'],
+            qt['QPlainTextEdit'],
+            qt['QAbstractSpinBox'],
+            qt['QComboBox'],
+        )
+        manager = self
+
+        class _ShortcutEventFilter(QObject):
+            def eventFilter(self, receiver, event):
+                if manager._suspended or not manager._combo_to_action:
+                    return False
+                etype = event.type()
+                if etype not in (_SC_OVR, _KEY_PRESS):
+                    return False
+                combo = _key_event_to_combo(event, qt)
+                if not combo:
+                    return False
+                action_id = manager._combo_to_action.get(combo)
+                if action_id is None:
+                    return False
+
+                if target_app.activeModalWidget() is not None:
+                    return False
+                popup = target_app.activePopupWidget()
+                if popup is not None and popup.objectName() != 'SoulQuickSearchPopup':
+                    return False
+
+                if not _combo_allowed_in_text_input(combo):
+                    w = target_app.focusWidget()
+                    while w is not None:
+                        if isinstance(w, _INPUT_TYPES):
+                            return False
+                        w = w.parentWidget()
+
+                event.accept()
+                if etype == _KEY_PRESS and not event.isAutoRepeat():
+                    if action_id not in manager._pending:
+                        manager._pending.add(action_id)
+                        QTimer.singleShot(0, lambda aid=action_id: manager._dispatch(aid))
+                return True
+
+        self._app = target_app
+        self._filter = _ShortcutEventFilter(target_app)
+        target_app.installEventFilter(self._filter)
+        try:
+            import hou
+            hou.session._soul_shortcut_filter = self._filter
+        except Exception:
+            pass
+        return True
+
+    def _dispatch(self, action_id: str) -> None:
+        try:
+            run_action(action_id)
+        finally:
+            self._pending.discard(action_id)
+
+    def clear(self) -> None:
+        self._combo_to_action.clear()
+        self._remove_filter()
+
+    def apply(self, bindings: Optional[dict], app=None) -> bool:
+        self._bindings = normalize_bindings(bindings)
+        self._rebuild_map()
+        if not self._combo_to_action:
+            return True
+        return self._ensure_filter(app=app)
+
+    def suspend(self) -> None:
+        self._suspended = True
+
+    def resume(self) -> None:
+        self._suspended = False
+
+
+def get_shortcut_manager() -> ShortcutManager:
+    global _MANAGER
+    try:
+        import hou
+        mgr = getattr(hou.session, '_soul_shortcut_manager', None)
+        if mgr is not None and hasattr(mgr, '_ensure_filter'):
+            _MANAGER = mgr
+            return mgr
+    except Exception:
+        pass
+    if _MANAGER is None:
+        _MANAGER = ShortcutManager()
+    try:
+        import hou
+        hou.session._soul_shortcut_manager = _MANAGER
+    except Exception:
+        pass
+    return _MANAGER
+
+
+def apply_shortcuts(bindings: Optional[dict], app=None) -> bool:
+    return get_shortcut_manager().apply(bindings, app=app)
+
+
+def suspend_shortcuts() -> None:
+    get_shortcut_manager().suspend()
+
+
+def resume_shortcuts() -> None:
+    get_shortcut_manager().resume()
+
+
+def install_startup_shortcuts() -> None:
+    """Install shortcuts at Houdini startup, retrying briefly until QApplication is ready."""
+    global _STARTUP_RETRY_COUNT
+    try:
+        import hou
+        if not hou.isUIAvailable():
+            return
+    except Exception:
+        return
+
+    bindings = load_shortcuts_from_config()
+    if apply_shortcuts(bindings):
+        _STARTUP_RETRY_COUNT = 0
+        return
+
+    if _STARTUP_RETRY_COUNT >= _MAX_STARTUP_RETRIES:
+        return
+    _STARTUP_RETRY_COUNT += 1
+    try:
+        qt = _import_qt()
+        qt['QTimer'].singleShot(500, install_startup_shortcuts)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Preferences UI widgets (constructed lazily inside Houdini/Qt)
+# ---------------------------------------------------------------------------
+
 def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
     """Build and return the Shortcuts Preferences widget (PySide6/PySide2)."""
     qt = _import_qt()
@@ -506,43 +531,59 @@ def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
     QWidget = qt['QWidget']
 
     from .theme import theme
-    from .preferences_layout import _FlowLayout
 
     _SC_OVR = QEvent.Type.ShortcutOverride if qt['pyside6'] else QEvent.ShortcutOverride
     _KEY_ESC = Qt.Key.Key_Escape if qt['pyside6'] else Qt.Key_Escape
+    _KEY_BS = Qt.Key.Key_Backspace if qt['pyside6'] else Qt.Key_Backspace
+    _KEY_DEL = Qt.Key.Key_Delete if qt['pyside6'] else Qt.Key_Delete
     _NO_MOD = Qt.KeyboardModifier.NoModifier if qt['pyside6'] else Qt.NoModifier
     _HAND = Qt.CursorShape.PointingHandCursor if qt['pyside6'] else Qt.PointingHandCursor
 
-    class KeyCaptureButton(QPushButton):
+    class ShortcutCaptureButton(QPushButton):
         combo_captured = Signal(str)
 
-        def __init__(self, parent=None):
-            super().__init__('+ Add', parent)
+        def __init__(self, combo: str = '', parent=None):
+            super().__init__(parent)
+            self._combo = normalize_combo(combo)
             self._recording = False
             self.setCursor(_HAND)
-            self.setToolTip('Click and press a key combination (Esc to cancel)')
-            self.setStyleSheet(theme.secondary_btn_style())
+            self.setMinimumWidth(160)
+            self.setToolTip(
+                'Click and press a new key combination (Esc to cancel, Backspace/Delete to clear)'
+            )
             self.clicked.connect(self._toggle_recording)
+            self._sync_visual()
 
-        def _toggle_recording(self):
+        def set_combo(self, combo: str) -> None:
+            self._combo = normalize_combo(combo)
+            if not self._recording:
+                self._sync_visual()
+
+        def _sync_visual(self) -> None:
+            if self._recording:
+                self.setText('Press shortcut… (Esc)')
+                self.setStyleSheet(theme.primary_btn_style())
+            else:
+                self.setText(self._combo if self._combo else 'None (Click to bind)')
+                self.setStyleSheet(theme.secondary_btn_style())
+
+        def _toggle_recording(self) -> None:
             if self._recording:
                 self._stop_recording()
             else:
                 self._start_recording()
 
-        def _start_recording(self):
+        def _start_recording(self) -> None:
             self._recording = True
             suspend_shortcuts()
-            self.setText('Press keys… (Esc)')
-            self.setStyleSheet(theme.primary_btn_style())
+            self._sync_visual()
             self.setFocus()
 
-        def _stop_recording(self):
+        def _stop_recording(self) -> None:
             if not self._recording:
                 return
             self._recording = False
-            self.setText('+ Add')
-            self.setStyleSheet(theme.secondary_btn_style())
+            self._sync_visual()
             resume_shortcuts()
 
         def event(self, ev):
@@ -556,12 +597,20 @@ def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
                 super().keyPressEvent(ev)
                 return
             ev.accept()
-            if ev.key() == _KEY_ESC and ev.modifiers() == _NO_MOD:
+            key = ev.key()
+            mods = ev.modifiers()
+            if key == _KEY_ESC and mods == _NO_MOD:
                 self._stop_recording()
                 return
-            combo = _key_event_to_combo(ev)
+            if key in (_KEY_BS, _KEY_DEL) and mods == _NO_MOD:
+                self._combo = ''
+                self._stop_recording()
+                self.combo_captured.emit('')
+                return
+            combo = _key_event_to_combo(ev, qt)
             if not combo:
                 return
+            self._combo = combo
             self._stop_recording()
             self.combo_captured.emit(combo)
 
@@ -575,7 +624,7 @@ def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
         def __init__(self, bindings: Optional[dict], parent=None):
             super().__init__(parent)
             self._bindings = normalize_bindings(bindings)
-            self._row_widgets = {}
+            self._rows = {}
 
             root = QVBoxLayout(self)
             root.setContentsMargins(0, 0, 0, 0)
@@ -587,65 +636,42 @@ def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
                 row_lay.setContentsMargins(0, 0, 0, 0)
                 row_lay.setSpacing(theme.gap_xs)
 
-                top_line = QHBoxLayout()
-                top_line.setContentsMargins(0, 0, 0, 0)
-                top_line.setSpacing(theme.gap_md)
+                line = QHBoxLayout()
+                line.setContentsMargins(0, 0, 0, 0)
+                line.setSpacing(theme.gap_md)
 
                 lbl = QLabel(action.label, row_box)
                 lbl.setToolTip(action.description)
-                lbl.setMinimumWidth(190)
+                lbl.setMinimumWidth(185)
 
-                chips_host = QWidget(row_box)
-                chips_flow = _FlowLayout(chips_host, theme.gap_xs)
-
-                add_btn = KeyCaptureButton(row_box)
-                add_btn.combo_captured.connect(
-                    lambda combo, aid=action.id: self._add_combo(aid, combo))
+                capture_btn = ShortcutCaptureButton(self._bindings.get(action.id, ''), row_box)
+                capture_btn.combo_captured.connect(
+                    lambda combo, aid=action.id: self._set_combo(aid, combo)
+                )
 
                 reset_btn = QPushButton('Reset', row_box)
-                reset_btn.setToolTip(f'Reset "{action.label}" to default')
-                reset_btn.setStyleSheet(theme.secondary_btn_style())
+                reset_btn.setCursor(_HAND)
+                reset_btn.setToolTip(f'Reset "{action.label}" to default ({action.default})')
                 reset_btn.clicked.connect(
-                    lambda _checked=False, aid=action.id: self._reset_action(aid))
+                    lambda _checked=False, aid=action.id: self._reset_action(aid)
+                )
 
-                top_line.addWidget(lbl)
-                top_line.addWidget(chips_host, 1)
-                top_line.addWidget(add_btn)
-                top_line.addWidget(reset_btn)
-                row_lay.addLayout(top_line)
+                line.addWidget(lbl)
+                line.addWidget(capture_btn, 1)
+                line.addWidget(reset_btn)
+                row_lay.addLayout(line)
 
                 warn_lbl = QLabel('', row_box)
-                warn_lbl.setStyleSheet(f'color: {theme.status_warning}; font-size: small;')
                 warn_lbl.setWordWrap(True)
                 warn_lbl.hide()
                 row_lay.addWidget(warn_lbl)
 
                 root.addWidget(row_box)
-                self._row_widgets[action.id] = {
-                    'chips_host': chips_host,
-                    'chips_flow': chips_flow,
+                self._rows[action.id] = {
+                    'capture_btn': capture_btn,
                     'reset_btn': reset_btn,
                     'warn_lbl': warn_lbl,
                 }
-
-            footer = QHBoxLayout()
-            footer.setContentsMargins(0, theme.gap_xs, 0, 0)
-            footer.setSpacing(theme.gap_md)
-            note = QLabel(
-                'Multiple key combinations are supported per action. '
-                'Defaults avoid Houdini and SoulShot (Alt+Q/W/E).',
-                self,
-            )
-            note.setStyleSheet(theme.secondary_label_style())
-            note.setWordWrap(True)
-
-            self._reset_all_btn = QPushButton('Reset All to Default', self)
-            self._reset_all_btn.setStyleSheet(theme.secondary_btn_style())
-            self._reset_all_btn.clicked.connect(self._reset_all)
-
-            footer.addWidget(note, 1)
-            footer.addWidget(self._reset_all_btn)
-            root.addLayout(footer)
 
             self._refresh_ui()
 
@@ -657,77 +683,34 @@ def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
             self._refresh_ui()
             self.bindings_changed.emit(dict(self._bindings))
 
-        def _add_combo(self, action_id: str, combo: str) -> None:
-            norm = normalize_combo(combo)
-            if not norm:
-                return
-            combos = list(self._bindings.get(action_id, ()))
-            if norm not in combos:
-                combos.append(norm)
-                self._bindings[action_id] = combos
-                self._commit()
-
-        def _remove_combo(self, action_id: str, combo: str) -> None:
-            combos = [c for c in self._bindings.get(action_id, ()) if c != combo]
-            self._bindings[action_id] = combos
+        def _set_combo(self, action_id: str, combo: str) -> None:
+            self._bindings[action_id] = normalize_combo(combo)
             self._commit()
 
         def _reset_action(self, action_id: str) -> None:
             action = _ACTION_MAP.get(action_id)
             if action is None:
                 return
-            self._bindings[action_id] = list(action.defaults)
-            self._commit()
-
-        def _reset_all(self) -> None:
-            self._bindings = default_shortcuts()
+            self._bindings[action_id] = action.default
             self._commit()
 
         def _refresh_ui(self) -> None:
             conflicts = detect_conflicts(self._bindings)
-            defaults = default_shortcuts()
-            any_non_default = False
-            fh = self.fontMetrics().height()
-            chip_css = theme.chip_style(fh)
-
+            btn_css = theme.secondary_btn_style()
+            warn_css = f'color: {theme.status_warning}; font-size: small;'
             for action in SHORTCUT_ACTIONS:
-                info = self._row_widgets[action.id]
-                flow = info['chips_flow']
-                host = info['chips_host']
-                while flow.count():
-                    item = flow.takeAt(0)
-                    if item and item.widget():
-                        item.widget().deleteLater()
-
-                combos = self._bindings.get(action.id, ())
-                if combos:
-                    for combo in combos:
-                        chip = QPushButton(f'{combo}  ×', host)
-                        chip.setCursor(_HAND)
-                        chip.setToolTip(f'Click to remove "{combo}"')
-                        chip.setStyleSheet(chip_css)
-                        chip.clicked.connect(
-                            lambda _checked=False, aid=action.id, c=combo:
-                                self._remove_combo(aid, c))
-                        flow.addWidget(chip)
-                else:
-                    empty = QLabel('Unbound', host)
-                    empty.setStyleSheet(theme.secondary_label_style())
-                    flow.addWidget(empty)
-
-                is_default = list(combos) == defaults[action.id]
-                info['reset_btn'].setEnabled(not is_default)
-                if not is_default:
-                    any_non_default = True
-
+                row = self._rows[action.id]
+                combo = self._bindings.get(action.id, '')
+                row['capture_btn'].set_combo(combo)
+                row['reset_btn'].setStyleSheet(btn_css)
+                row['reset_btn'].setEnabled(combo != action.default)
                 warns = conflicts.get(action.id)
                 if warns:
-                    info['warn_lbl'].setText('Warning: ' + '; '.join(warns))
-                    info['warn_lbl'].show()
+                    row['warn_lbl'].setStyleSheet(warn_css)
+                    row['warn_lbl'].setText('Warning: ' + '; '.join(warns))
+                    row['warn_lbl'].show()
                 else:
-                    info['warn_lbl'].hide()
-
-            self._reset_all_btn.setEnabled(any_non_default)
+                    row['warn_lbl'].hide()
 
     section = ShortcutsPrefsSection(initial_bindings)
     if on_changed is not None:

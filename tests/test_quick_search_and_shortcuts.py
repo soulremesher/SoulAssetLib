@@ -37,47 +37,58 @@ from soul_asset_browser import pane_toggle, quick_search, shortcuts
 
 
 class ShortcutTests(unittest.TestCase):
-    def test_defaults_avoid_soulshot_and_include_core_actions(self):
+    def test_defaults_only_include_two_core_actions_and_avoid_soulshot(self):
         defaults = shortcuts.default_shortcuts()
-        self.assertEqual(defaults['quick_search'], ['Ctrl+Shift+Space'])
-        self.assertEqual(defaults['toggle_panel'], ['Alt+Shift+A'])
-        all_default_combos = {c for combos in defaults.values() for c in combos}
+        self.assertEqual(set(defaults.keys()), {'quick_search', 'toggle_panel'})
+        self.assertEqual(defaults['quick_search'], 'Ctrl+Shift+Space')
+        self.assertEqual(defaults['toggle_panel'], 'Alt+Shift+A')
         for reserved in ('Alt+Q', 'Alt+W', 'Alt+E'):
-            self.assertNotIn(reserved, all_default_combos)
+            self.assertNotIn(reserved, defaults.values())
 
-    def test_normalize_combo_and_multi_combo_bindings(self):
+    def test_normalize_combo_and_bindings_with_legacy_list_support(self):
         self.assertEqual(shortcuts.normalize_combo('shift + ctrl + space'), 'Ctrl+Shift+Space')
         self.assertEqual(shortcuts.normalize_combo('alt+shift+a'), 'Alt+Shift+A')
         self.assertEqual(shortcuts.normalize_combo('ctrl+alt+f5'), 'Ctrl+Alt+F5')
+        self.assertEqual(shortcuts.normalize_combo('Shift+Backtab'), 'Shift+Tab')
 
         merged = shortcuts.normalize_bindings({
-            'quick_search': ['ctrl+shift+space', 'Ctrl+Space', 'SHIFT+CTRL+SPACE'],
-            'toggle_panel': [],
+            'quick_search': ['ctrl+space', 'Alt+Space'],
+            'toggle_panel': '',
         })
-        self.assertEqual(merged['quick_search'], ['Ctrl+Shift+Space', 'Ctrl+Space'])
+        self.assertEqual(merged['quick_search'], 'Ctrl+Space')
         # Explicitly unbound action stays empty instead of reverting to default.
-        self.assertEqual(merged['toggle_panel'], [])
-        # Unspecified actions keep their default list.
-        self.assertEqual(merged['relink_files'], [])
+        self.assertEqual(merged['toggle_panel'], '')
+
+        # Omitted keys fall back to defaults.
+        self.assertEqual(shortcuts.normalize_bindings({}), shortcuts.default_shortcuts())
 
     def test_conflict_detection_flags_soulshot_and_duplicates(self):
-        bindings = shortcuts.default_shortcuts()
-        bindings['save_incremental'] = ['Alt+Q', 'Ctrl+Shift+Space']
+        bindings = {
+            'quick_search': 'Alt+Q',
+            'toggle_panel': 'Alt+Q',
+        }
         conflicts = shortcuts.detect_conflicts(bindings)
-        self.assertIn('save_incremental', conflicts)
         self.assertIn('quick_search', conflicts)
-        joined = ' | '.join(conflicts['save_incremental'])
+        self.assertIn('toggle_panel', conflicts)
+        joined = ' | '.join(conflicts['quick_search'])
         self.assertIn('SoulShot', joined)
-        self.assertIn('Quick Search Assets', joined)
+        self.assertIn('Toggle Asset Browser Tab', joined)
+
+    def test_text_input_combo_guard(self):
+        self.assertTrue(shortcuts._combo_allowed_in_text_input('Ctrl+Shift+Space'))
+        self.assertTrue(shortcuts._combo_allowed_in_text_input('Alt+Shift+A'))
+        self.assertTrue(shortcuts._combo_allowed_in_text_input('F4'))
+        self.assertFalse(shortcuts._combo_allowed_in_text_input('A'))
+        self.assertFalse(shortcuts._combo_allowed_in_text_input('Shift+A'))
 
     def test_load_shortcuts_from_config_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = os.path.join(tmp, 'user_libraries.json')
             with open(cfg, 'w', encoding='utf-8') as f:
-                f.write('{"shortcuts": {"quick_search": ["Alt+Space", "Ctrl+Shift+Space"]}}')
+                f.write('{"shortcuts": {"quick_search": "Alt+Space"}}')
             loaded = shortcuts.load_shortcuts_from_config(cfg)
-            self.assertEqual(loaded['quick_search'], ['Alt+Space', 'Ctrl+Shift+Space'])
-            self.assertEqual(loaded['toggle_panel'], ['Alt+Shift+A'])
+            self.assertEqual(loaded['quick_search'], 'Alt+Space')
+            self.assertEqual(loaded['toggle_panel'], 'Alt+Shift+A')
 
 
 class _MockTab:
@@ -149,16 +160,13 @@ class PaneToggleTests(unittest.TestCase):
         )
 
         with patch.object(hou.ui, 'curDesktop', return_value=desktop):
-            # Switch from other_tab -> SoulAssetBrowser
             self.assertTrue(pane_toggle.toggle_asset_browser(focus_search=True))
             self.assertIs(pane.currentTab(), browser_tab)
             search_mock.setFocus.assert_called_once()
 
-            # Switch back -> remembers other_tab
             self.assertFalse(pane_toggle.toggle_asset_browser(focus_search=True))
             self.assertIs(pane.currentTab(), other_tab)
 
-            # Switch to SoulAssetBrowser, then simulate previous tab closed -> falls back to Parm
             self.assertTrue(pane_toggle.toggle_asset_browser(focus_search=False))
             pane._tabs.remove(other_tab)
             self.assertFalse(pane_toggle.toggle_asset_browser(focus_search=False))
@@ -223,17 +231,14 @@ class QuickSearchTests(unittest.TestCase):
         res = quick_search.search_entries(entries, 'brick')
         self.assertEqual([e.name for e in res], ['Brick', 'BrickWall', 'Old_Brick_01', 'Wall_02', 'Mortar'])
 
-        # Prefix filter 'g:' restricts to models/plants
         geo = _make_entry('Brick_Pillar', 'model')
         mat_only = quick_search.search_entries([exact, geo], 'g: brick')
         self.assertEqual([e.name for e in mat_only], ['Brick_Pillar'])
 
-        # Favorites filter 'f:'
         favs = {quick_search.favorite_entry_key(tagged)}
         fav_res = quick_search.search_entries(entries, 'f: brick', favorites=favs)
         self.assertEqual([e.name for e in fav_res], ['Wall_02'])
 
-        # Recent boost elevates a previously placed entry above another substring match
         quick_search.record_recent_entry(substr)
         boosted = quick_search.search_entries([prefix, substr], 'rick')
         self.assertEqual(boosted[0].name, 'Old_Brick_01')
@@ -268,7 +273,6 @@ class QuickSearchTests(unittest.TestCase):
         mock_loader.load.assert_called_once_with(entry, 'Karma', use_absolute=False)
         mock_loader.set_drop_net_pos.assert_called_with(None, None)
 
-        # Pressing Esc during selectPosition raises OperationInterrupted and cancels cleanly
         mock_loader.reset_mock()
         mock_pane.selectPosition.side_effect = hou.OperationInterrupted('cancelled')
         with patch.object(hou.ui, 'curDesktop', return_value=desktop):
