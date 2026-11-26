@@ -15,19 +15,19 @@ class ShortcutAction:
     default: str
 
 
-# Default bindings intentionally avoid standard Houdini keys and SoulShot's Alt+Q/W/E.
+# Default bindings sit comfortably under the left hand below SoulShot's Alt+Q/W/E.
 SHORTCUT_ACTIONS: Tuple[ShortcutAction, ...] = (
     ShortcutAction(
         id='quick_search',
         label='Quick Search Assets',
         description='Open an FX-Console-style asset search palette at the cursor to place assets directly into the network.',
-        default='Ctrl+Shift+Space',
+        default='Alt+S',
     ),
     ShortcutAction(
         id='toggle_panel',
         label='Toggle Asset Browser Tab',
         description='Flip between SoulAssetLib and the tab you had open previously (e.g. Parameter Interface).',
-        default='Alt+Shift+A',
+        default='Alt+A',
     ),
 )
 
@@ -210,7 +210,7 @@ def run_action(action_id: str) -> bool:
         return True
     if action_id == 'toggle_panel':
         from .pane_toggle import toggle_asset_browser
-        toggle_asset_browser(focus_search=True)
+        toggle_asset_browser(focus_search=False)
         return True
     return False
 

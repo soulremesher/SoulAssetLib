@@ -40,14 +40,14 @@ class ShortcutTests(unittest.TestCase):
     def test_defaults_only_include_two_core_actions_and_avoid_soulshot(self):
         defaults = shortcuts.default_shortcuts()
         self.assertEqual(set(defaults.keys()), {'quick_search', 'toggle_panel'})
-        self.assertEqual(defaults['quick_search'], 'Ctrl+Shift+Space')
-        self.assertEqual(defaults['toggle_panel'], 'Alt+Shift+A')
+        self.assertEqual(defaults['quick_search'], 'Alt+S')
+        self.assertEqual(defaults['toggle_panel'], 'Alt+A')
         for reserved in ('Alt+Q', 'Alt+W', 'Alt+E'):
             self.assertNotIn(reserved, defaults.values())
 
     def test_normalize_combo_and_bindings_with_legacy_list_support(self):
         self.assertEqual(shortcuts.normalize_combo('shift + ctrl + space'), 'Ctrl+Shift+Space')
-        self.assertEqual(shortcuts.normalize_combo('alt+shift+a'), 'Alt+Shift+A')
+        self.assertEqual(shortcuts.normalize_combo('alt+a'), 'Alt+A')
         self.assertEqual(shortcuts.normalize_combo('ctrl+alt+f5'), 'Ctrl+Alt+F5')
         self.assertEqual(shortcuts.normalize_combo('Shift+Backtab'), 'Shift+Tab')
 
@@ -56,10 +56,7 @@ class ShortcutTests(unittest.TestCase):
             'toggle_panel': '',
         })
         self.assertEqual(merged['quick_search'], 'Ctrl+Space')
-        # Explicitly unbound action stays empty instead of reverting to default.
         self.assertEqual(merged['toggle_panel'], '')
-
-        # Omitted keys fall back to defaults.
         self.assertEqual(shortcuts.normalize_bindings({}), shortcuts.default_shortcuts())
 
     def test_conflict_detection_flags_soulshot_and_duplicates(self):
@@ -75,8 +72,8 @@ class ShortcutTests(unittest.TestCase):
         self.assertIn('Toggle Asset Browser Tab', joined)
 
     def test_text_input_combo_guard(self):
-        self.assertTrue(shortcuts._combo_allowed_in_text_input('Ctrl+Shift+Space'))
-        self.assertTrue(shortcuts._combo_allowed_in_text_input('Alt+Shift+A'))
+        self.assertTrue(shortcuts._combo_allowed_in_text_input('Alt+S'))
+        self.assertTrue(shortcuts._combo_allowed_in_text_input('Alt+A'))
         self.assertTrue(shortcuts._combo_allowed_in_text_input('F4'))
         self.assertFalse(shortcuts._combo_allowed_in_text_input('A'))
         self.assertFalse(shortcuts._combo_allowed_in_text_input('Shift+A'))
@@ -88,7 +85,7 @@ class ShortcutTests(unittest.TestCase):
                 f.write('{"shortcuts": {"quick_search": "Alt+Space"}}')
             loaded = shortcuts.load_shortcuts_from_config(cfg)
             self.assertEqual(loaded['quick_search'], 'Alt+Space')
-            self.assertEqual(loaded['toggle_panel'], 'Alt+Shift+A')
+            self.assertEqual(loaded['toggle_panel'], 'Alt+A')
 
 
 class _MockTab:
@@ -141,7 +138,7 @@ class PaneToggleTests(unittest.TestCase):
     def setUp(self):
         pane_toggle._PREV_TAB_BY_PANE.clear()
 
-    def test_toggle_between_parm_and_asset_browser(self):
+    def test_toggle_between_parm_and_asset_browser_without_stealing_search_focus(self):
         import hou
         pane = _MockPane(42)
         parm_tab = _MockTab(hou.paneTabType.Parm, 'parm1', pane=pane)
@@ -156,23 +153,48 @@ class PaneToggleTests(unittest.TestCase):
         )
         search_mock = MagicMock()
         hou.session.soul_asset_browser_panel = SimpleNamespace(
-            _content=SimpleNamespace(_tabs=MagicMock(), _search=search_mock)
+            isVisible=lambda: pane.currentTab() is browser_tab,
+            _content=SimpleNamespace(_tabs=MagicMock(), _search=search_mock),
         )
 
         with patch.object(hou.ui, 'curDesktop', return_value=desktop):
-            self.assertTrue(pane_toggle.toggle_asset_browser(focus_search=True))
+            # Default toggle does NOT focus search bar so user won't accidentally type in it.
+            self.assertTrue(pane_toggle.toggle_asset_browser())
             self.assertIs(pane.currentTab(), browser_tab)
-            search_mock.setFocus.assert_called_once()
+            search_mock.setFocus.assert_not_called()
 
-            self.assertFalse(pane_toggle.toggle_asset_browser(focus_search=True))
+            self.assertFalse(pane_toggle.toggle_asset_browser())
             self.assertIs(pane.currentTab(), other_tab)
 
-            self.assertTrue(pane_toggle.toggle_asset_browser(focus_search=False))
+            # Fallback to Parm when previous tab is gone.
+            self.assertTrue(pane_toggle.toggle_asset_browser())
             pane._tabs.remove(other_tab)
-            self.assertFalse(pane_toggle.toggle_asset_browser(focus_search=False))
+            self.assertFalse(pane_toggle.toggle_asset_browser())
             self.assertIs(pane.currentTab(), parm_tab)
 
-    def test_focus_asset_browser_sets_search_text(self):
+    def test_toggle_switches_to_asset_browser_on_first_press_when_panel_not_visible(self):
+        import hou
+        pane = _MockPane(99)
+        parm_tab = _MockTab(hou.paneTabType.Parm, 'parm1', pane=pane)
+        browser_tab = _MockTab(hou.paneTabType.PythonPanel, 'sal1', iface_name='SoulAssetBrowser', pane=pane)
+        pane._tabs = [parm_tab, browser_tab]
+        # Simulate stale state where Houdini reports browser_tab as current, yet widget is hidden.
+        pane._current = browser_tab
+
+        desktop = SimpleNamespace(
+            paneTabs=lambda: pane._tabs,
+            floatingPanels=lambda: [],
+        )
+        hou.session.soul_asset_browser_panel = SimpleNamespace(
+            isVisible=lambda: False,
+            _content=SimpleNamespace(_tabs=MagicMock(), _search=MagicMock()),
+        )
+
+        with patch.object(hou.ui, 'curDesktop', return_value=desktop):
+            self.assertTrue(pane_toggle.toggle_asset_browser())
+            self.assertEqual(browser_tab.activated_count, 1)
+
+    def test_focus_asset_browser_activates_browse_tab_and_optional_search(self):
         import hou
         pane = _MockPane(7)
         parm_tab = _MockTab(hou.paneTabType.Parm, 'parm1', pane=pane)
@@ -187,13 +209,21 @@ class PaneToggleTests(unittest.TestCase):
         search_mock = MagicMock()
         tabs_mock = MagicMock()
         hou.session.soul_asset_browser_panel = SimpleNamespace(
-            _content=SimpleNamespace(_tabs=tabs_mock, _search=search_mock)
+            isVisible=lambda: pane.currentTab() is browser_tab,
+            _content=SimpleNamespace(_tabs=tabs_mock, _search=search_mock),
         )
 
         with patch.object(hou.ui, 'curDesktop', return_value=desktop):
-            self.assertTrue(pane_toggle.focus_asset_browser(search_text='brick wall'))
+            # Empty search (e.g. clicking 'Open in Browser' with blank query): switches tab without focusing search.
+            self.assertTrue(pane_toggle.focus_asset_browser(search_text=None))
             self.assertIs(pane.currentTab(), browser_tab)
             tabs_mock.setCurrentIndex.assert_called_with(0)
+            search_mock.setPlainText.assert_not_called()
+
+            # Non-empty search query fills and focuses search bar.
+            pane._current = parm_tab
+            self.assertTrue(pane_toggle.focus_asset_browser(search_text='brick wall'))
+            self.assertIs(pane.currentTab(), browser_tab)
             search_mock.setPlainText.assert_called_with('brick wall')
             search_mock.selectAll.assert_called_once()
 
@@ -213,6 +243,7 @@ def _make_entry(name, asset_type='model', lib_name='StudioLib', folder='Props/Wo
 class QuickSearchTests(unittest.TestCase):
     def setUp(self):
         quick_search._RECENT_KEYS.clear()
+        quick_search._PLACING = False
 
     def test_parse_query_prefixes_and_tokens(self):
         self.assertEqual(quick_search.parse_query('m: Red Brick'), ('m', ['red', 'brick']))
@@ -243,7 +274,7 @@ class QuickSearchTests(unittest.TestCase):
         boosted = quick_search.search_entries([prefix, substr], 'rick')
         self.assertEqual(boosted[0].name, 'Old_Brick_01')
 
-    def test_import_entry_interactive_uses_select_position_and_handles_cancel(self):
+    def test_import_entry_interactive_focuses_pane_and_handles_cancel(self):
         import hou
         entry = _make_entry('Oak_Tree', 'model')
 
@@ -268,6 +299,7 @@ class QuickSearchTests(unittest.TestCase):
         with patch.object(hou.ui, 'curDesktop', return_value=desktop):
             ok = quick_search.import_entry_interactive(entry, panel_content=panel_content)
         self.assertTrue(ok)
+        mock_pane.setIsCurrentTab.assert_called_once()
         mock_pane.selectPosition.assert_called_once()
         mock_loader.set_drop_net_pos.assert_any_call(mock_pane, (12.5, -4.0))
         mock_loader.load.assert_called_once_with(entry, 'Karma', use_absolute=False)
@@ -278,6 +310,14 @@ class QuickSearchTests(unittest.TestCase):
         with patch.object(hou.ui, 'curDesktop', return_value=desktop):
             ok_cancel = quick_search.import_entry_interactive(entry, panel_content=panel_content)
         self.assertFalse(ok_cancel)
+        mock_loader.load.assert_not_called()
+
+        mock_loader.reset_mock()
+        mock_pane.selectPosition.side_effect = None
+        mock_pane.selectPosition.return_value = None
+        with patch.object(hou.ui, 'curDesktop', return_value=desktop):
+            ok_none = quick_search.import_entry_interactive(entry, panel_content=panel_content)
+        self.assertFalse(ok_none)
         mock_loader.load.assert_not_called()
 
 

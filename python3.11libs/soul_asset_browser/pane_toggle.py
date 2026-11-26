@@ -46,26 +46,62 @@ def _panel_size_for_screen():
 
 
 def find_asset_browser_tab(desktop=None):
-    """Return the first SoulAssetBrowser PythonPanel tab in *desktop*, or None."""
+    """Return the preferred SoulAssetBrowser PythonPanel tab in *desktop*, or None."""
     import hou
 
     if desktop is None:
         desktop = hou.ui.curDesktop()
     if desktop is None:
         return None
+
+    candidates = []
     for tab in desktop.paneTabs():
         try:
             if tab.type() != hou.paneTabType.PythonPanel:
                 continue
             iface = tab.activeInterface()
             if iface is not None and iface.name() == _PANEL_INTERFACE_NAME:
-                return tab
+                candidates.append(tab)
         except Exception:
             continue
-    return None
+
+    if not candidates:
+        return None
+
+    def _rank(tab):
+        pane = tab.pane()
+        tabs = list(pane.tabs()) if pane is not None else []
+        has_parm = any(
+            getattr(t, 'type', lambda: None)() == hou.paneTabType.Parm
+            for t in tabs if t != tab
+        )
+        return (1 if len(tabs) > 1 else 0, 1 if has_parm else 0)
+
+    candidates.sort(key=_rank, reverse=True)
+    return candidates[0]
 
 
-def _focus_browser_search(search_text: Optional[str] = None) -> None:
+def _is_browser_currently_visible(tab, pane) -> bool:
+    """True only when *tab* is genuinely the active, visible tab in *pane*."""
+    try:
+        if pane is not None and pane.currentTab() != tab:
+            return False
+        if not tab.isCurrentTab():
+            return False
+    except Exception:
+        return False
+
+    try:
+        import hou
+        shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+        if shell is not None and hasattr(shell, 'isVisible') and not shell.isVisible():
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def _switch_to_browse_subtab(search_text: Optional[str] = None, focus_search: bool = False) -> None:
     try:
         import hou
         shell = getattr(hou.session, 'soul_asset_browser_panel', None)
@@ -78,15 +114,16 @@ def _focus_browser_search(search_text: Optional[str] = None) -> None:
         search = getattr(content, '_search', None)
         if search is None:
             return
-        if search_text is not None:
+        if search_text:
             if hasattr(search, 'setPlainText'):
                 search.setPlainText(search_text)
             elif hasattr(search, 'setText'):
                 search.setText(search_text)
-        if hasattr(search, 'setFocus'):
-            search.setFocus()
-        if hasattr(search, 'selectAll'):
-            search.selectAll()
+        if focus_search:
+            if hasattr(search, 'setFocus'):
+                search.setFocus()
+            if hasattr(search, 'selectAll'):
+                search.selectAll()
     except Exception:
         pass
 
@@ -145,7 +182,7 @@ def _fallback_tab_in_pane(pane, browser_tab):
     return None
 
 
-def toggle_asset_browser(focus_search: bool = True) -> bool:
+def toggle_asset_browser(focus_search: bool = False) -> bool:
     """Toggle between SoulAssetLib and the previously active tab in its pane.
 
     Returns True when switching TO SoulAssetLib (or opening it floating),
@@ -157,19 +194,17 @@ def toggle_asset_browser(focus_search: bool = True) -> bool:
     tab = find_asset_browser_tab(desktop)
     if tab is None:
         open_floating_browser()
-        if focus_search:
-            _focus_browser_search()
+        _switch_to_browse_subtab(focus_search=focus_search)
         return True
 
     pane = tab.pane()
     if pane is None:
         tab.setIsCurrentTab()
-        if focus_search:
-            _focus_browser_search()
+        _switch_to_browse_subtab(focus_search=focus_search)
         return True
 
     key = _pane_key(pane, tab)
-    if tab.isCurrentTab():
+    if _is_browser_currently_visible(tab, pane):
         prev = _PREV_TAB_BY_PANE.get(key)
         tabs_in_pane = list(pane.tabs())
         if prev is None or prev == tab or prev not in tabs_in_pane:
@@ -182,13 +217,12 @@ def toggle_asset_browser(focus_search: bool = True) -> bool:
     if current is not None and current != tab:
         _PREV_TAB_BY_PANE[key] = current
     tab.setIsCurrentTab()
-    if focus_search:
-        _focus_browser_search()
+    _switch_to_browse_subtab(focus_search=focus_search)
     return True
 
 
 def focus_asset_browser(search_text: Optional[str] = None) -> bool:
-    """Activate SoulAssetLib (remembering the previous tab) and optionally prefill search."""
+    """Activate SoulAssetLib (remembering the previous tab) and open the Browse sub-tab."""
     import hou
 
     desktop = hou.ui.curDesktop()
@@ -197,10 +231,10 @@ def focus_asset_browser(search_text: Optional[str] = None) -> bool:
         open_floating_browser()
     else:
         pane = tab.pane()
-        if pane is not None and not tab.isCurrentTab():
+        if pane is not None and not _is_browser_currently_visible(tab, pane):
             current = pane.currentTab()
             if current is not None and current != tab:
                 _PREV_TAB_BY_PANE[_pane_key(pane, tab)] = current
         tab.setIsCurrentTab()
-    _focus_browser_search(search_text=search_text)
+    _switch_to_browse_subtab(search_text=search_text or None, focus_search=bool(search_text))
     return True

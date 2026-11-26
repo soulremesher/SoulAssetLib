@@ -23,6 +23,7 @@ _TOKEN_SPLIT_RE = re.compile(r'[^a-z0-9]+')
 _RECENT_KEYS: List[Tuple[str, str, str]] = []
 _MAX_RECENT = 30
 _ACTIVE_DIALOG = None
+_PLACING = False
 
 
 def record_recent_entry(entry) -> None:
@@ -316,75 +317,84 @@ def _standalone_loader():
 
 def import_entry_interactive(entry, panel_content=None) -> bool:
     """Prompt interactive node placement in the active Network Editor and import *entry*."""
-    if entry is None:
+    global _PLACING
+    if entry is None or _PLACING:
         return False
 
     import hou
 
-    pane = _target_network_editor()
-    pos = None
-    if pane is not None:
-        try:
-            if not pane.listMode():
-                pos = pane.selectPosition()
-                if pos is None:
-                    return False
-        except hou.OperationInterrupted:
-            return False
-
-    if panel_content is not None:
-        loader = panel_content._loader
-        renderer = getattr(panel_content, '_default_renderer', 'Karma') or 'Karma'
-        use_abs = bool(getattr(panel_content, '_use_absolute_paths', False))
-        if not loader.ensure_local([entry]):
-            return False
-    else:
-        loader, cfg = _standalone_loader()
-        renderer = cfg.get('default_renderer', 'Karma') or 'Karma'
-        use_abs = bool(cfg.get('use_absolute_paths', False))
-        if not loader.ensure_local([entry]):
-            return False
-
-    loader.set_drop_net_pos(pane, pos)
+    _PLACING = True
     try:
-        with hou.undos.group('SoulAssetLib: Quick Place'):
-            loader.begin_batch()
+        pane = _target_network_editor()
+        pos = None
+        if pane is not None:
             try:
-                if panel_content is not None and hasattr(panel_content, '_load_guarded'):
-                    panel_content._load_guarded(
-                        [entry.name],
-                        lambda: loader.load(entry, renderer, use_absolute=use_abs),
-                    )
-                else:
-                    loader.load(entry, renderer, use_absolute=use_abs)
-            finally:
-                loader.end_batch()
-    finally:
-        loader.set_drop_net_pos(None, None)
-
-    if panel_content is not None:
-        for fn_name, args in (
-            ('_show_import_notes', ()),
-            ('_refresh_sync_after_load', ([entry],)),
-        ):
-            fn = getattr(panel_content, fn_name, None)
-            if callable(fn):
-                try:
-                    fn(*args)
-                except Exception:
-                    pass
-        pop_err = getattr(loader, 'pop_renderer_unavailable', None)
-        warn_err = getattr(panel_content, '_warn_renderer_unavailable', None)
-        if callable(pop_err) and callable(warn_err):
-            try:
-                err = pop_err()
-                if err:
-                    warn_err(err)
+                pane.setIsCurrentTab()
             except Exception:
                 pass
+            try:
+                if not pane.listMode():
+                    pos = pane.selectPosition()
+                    if pos is None:
+                        return False
+            except (hou.OperationInterrupted, KeyboardInterrupt):
+                return False
 
-    record_recent_entry(entry)
-    return True
+        if panel_content is not None:
+            loader = panel_content._loader
+            renderer = getattr(panel_content, '_default_renderer', 'Karma') or 'Karma'
+            use_abs = bool(getattr(panel_content, '_use_absolute_paths', False))
+            if not loader.ensure_local([entry]):
+                return False
+        else:
+            loader, cfg = _standalone_loader()
+            renderer = cfg.get('default_renderer', 'Karma') or 'Karma'
+            use_abs = bool(cfg.get('use_absolute_paths', False))
+            if not loader.ensure_local([entry]):
+                return False
+
+        loader.set_drop_net_pos(pane, pos)
+        try:
+            with hou.undos.group('SoulAssetLib: Quick Place'):
+                loader.begin_batch()
+                try:
+                    if panel_content is not None and hasattr(panel_content, '_load_guarded'):
+                        panel_content._load_guarded(
+                            [entry.name],
+                            lambda: loader.load(entry, renderer, use_absolute=use_abs),
+                        )
+                    else:
+                        loader.load(entry, renderer, use_absolute=use_abs)
+                finally:
+                    loader.end_batch()
+        finally:
+            loader.set_drop_net_pos(None, None)
+
+        if panel_content is not None:
+            for fn_name, args in (
+                ('_show_import_notes', ()),
+                ('_refresh_sync_after_load', ([entry],)),
+            ):
+                fn = getattr(panel_content, fn_name, None)
+                if callable(fn):
+                    try:
+                        fn(*args)
+                    except Exception:
+                        pass
+            pop_err = getattr(loader, 'pop_renderer_unavailable', None)
+            warn_err = getattr(panel_content, '_warn_renderer_unavailable', None)
+            if callable(pop_err) and callable(warn_err):
+                try:
+                    err = pop_err()
+                    if err:
+                        warn_err(err)
+                except Exception:
+                    pass
+
+        record_recent_entry(entry)
+        return True
+    finally:
+        _PLACING = False
 
 
 # ---------------------------------------------------------------------------
@@ -488,6 +498,7 @@ def show_quick_search() -> None:
     class QuickSearchDialog(QDialog):
         def __init__(self, parent=None):
             super().__init__(parent)
+            self._committed = False
             self.setWindowFlags(_POPUP | _FRAMELESS)
             self.setObjectName('SoulQuickSearchPopup')
             self.setMinimumWidth(460)
@@ -555,7 +566,6 @@ def show_quick_search() -> None:
             self._list.setHorizontalScrollBarPolicy(_NO_SCROLL_H)
             self._list.setIconSize(QSize(32, 32))
             self._list.setUniformItemSizes(True)
-            self._list.itemActivated.connect(self._activate_item)
             self._list.itemClicked.connect(self._activate_item)
             root.addWidget(self._list, 1)
 
@@ -566,6 +576,8 @@ def show_quick_search() -> None:
             hint.setStyleSheet(theme.secondary_label_style())
 
             browse_btn = QPushButton('Open in Browser', self)
+            browse_btn.setAutoDefault(False)
+            browse_btn.setDefault(False)
             browse_btn.setCursor(_HAND)
             browse_btn.setStyleSheet(theme.secondary_btn_style())
             browse_btn.clicked.connect(self._open_in_browser)
@@ -628,8 +640,9 @@ def show_quick_search() -> None:
             self._place_entry(entry)
 
         def _place_entry(self, entry) -> None:
-            if entry is None:
+            if entry is None or self._committed:
                 return
+            self._committed = True
             self.close()
             QTimer.singleShot(
                 0,
@@ -637,10 +650,13 @@ def show_quick_search() -> None:
             )
 
         def _open_in_browser(self) -> None:
+            if self._committed:
+                return
+            self._committed = True
             query = self._input.text().strip()
             self.close()
             from .pane_toggle import focus_asset_browser
-            QTimer.singleShot(0, lambda q=query: focus_asset_browser(search_text=q))
+            QTimer.singleShot(0, lambda q=(query or None): focus_asset_browser(search_text=q))
 
         def _move_selection(self, delta: int) -> None:
             count = self._list.count()
@@ -677,6 +693,8 @@ def show_quick_search() -> None:
                         self._move_selection(6)
                         return True
                     if key in (_RET, _ENT):
+                        if ev.isAutoRepeat():
+                            return True
                         if ev.modifiers() & _CTRL:
                             self._open_in_browser()
                         else:

@@ -38,11 +38,11 @@
 - **Houdini-Adaptive UI Styling**: Automatically derives UI colors and painter tokens from the active SideFX Houdini theme and palette.
 
 ### Quick-Search Palette, Smart Tab Toggle & Custom Shortcuts
-- **Quick-Search Assets (`Ctrl+Shift+Space`)**: FX-Console-style popup at the cursor that searches across asset names, tags, folders, and libraries (reading live panel entries or cached scans on startup).
+- **Quick-Search Assets (`Alt+S`)**: FX-Console-style popup at the cursor that searches across asset names, tags, folders, and libraries (reading live panel entries or cached scans on startup).
   - Supports type prefixes (`m:` material/PBR, `g:` model/plant, `h:` HDRI, `t:` texture/atlas, `n:` node tree, `a:` audio, `f:` favorites).
-  - Press **`Enter`** (or click a result) to enter Houdini's interactive ready-to-place node cursor (`selectPosition`) and drop the asset directly where you click in the Network Editor.
-  - Press **`Ctrl+Enter`** to jump straight to the full Asset Browser filtered by your query.
-- **Smart Tab Toggle (`Alt+Shift+A`)**: Flips between `SoulAssetLib` and whichever tab you had open previously in that pane (such as the Parameter Interface), focusing the search bar when switching in—or opening/raising a floating window if the panel isn't docked.
+  - Press **`Enter`** (or click a result) to enter Houdini's interactive ready-to-place node cursor (`selectPosition`) and drop the asset directly where you click in the Network Editor (press **`Esc`** to cancel).
+  - Press **`Ctrl+Enter`** (or click **Open in Browser**) to jump straight to the Asset Browser tab.
+- **Smart Tab Toggle (`Alt+A`)**: Flips between `SoulAssetLib` and whichever tab you had open previously in that pane (such as the Parameter Interface) without stealing keyboard focus—or opens/raises a floating window if the panel isn't docked.
 - **Global Shortcut Settings**: Both shortcuts are registered globally across Houdini panes via `QApplication` event filtering and can be rebound (click to record, `Backspace`/`Delete` to clear, **Reset** to restore defaults) under **Preferences → Shortcuts**, with inline conflict warnings against SoulShot (`Alt+Q`/`Alt+W`/`Alt+E`).
 
 ### Native Snapshots, Presets & Card Updates
@@ -128,8 +128,8 @@ Copy [`SoulAssetLib.json`](SoulAssetLib.json) into `$HOUDINI_USER_PREF_DIR/packa
 
 Registered via [`MainMenuCommon.xml`](MainMenuCommon.xml), [`OPmenu.xml`](OPmenu.xml), [`PARMmenu.xml`](PARMmenu.xml), and [`scripts/456.py`](scripts/456.py):
 
-- **SoulAssetLib → Quick Search Assets…**: Opens the FX-Console-style quick-search popup at the cursor (`Ctrl+Shift+Space`).
-- **SoulAssetLib → Toggle Asset Browser Tab**: Switches between `SoulAssetLib` and the previous tab in its pane (`Alt+Shift+A`).
+- **SoulAssetLib → Quick Search Assets…**: Opens the FX-Console-style quick-search popup at the cursor (`Alt+S`).
+- **SoulAssetLib → Toggle Asset Browser Tab**: Switches between `SoulAssetLib` and the previous tab in its pane (`Alt+A`).
 - **SoulAssetLib → Asset Browser**: Opens the floating Asset Browser Python Panel (`SoulAssetBrowser`).
 - **SoulAssetLib → Project Variables & File Link Manager...**: Manage per-library Houdini environment variables and inspect/remap file links (`soul_tools/project_vars_ui.py`).
 - **SoulAssetLib → Relink Files / Collect Files**: Repath broken external dependencies or collect scene assets into portable project structures (`soul_pipeline/dialog.py`).

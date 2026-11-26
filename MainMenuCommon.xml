@@ -33,7 +33,7 @@ except Exception as e:
 import hou
 try:
     from soul_asset_browser.pane_toggle import toggle_asset_browser
-    toggle_asset_browser(focus_search=True)
+    toggle_asset_browser(focus_search=False)
 except Exception as e:
     hou.ui.displayMessage(f'SoulAssetLib — Toggle Asset Browser: {e}', severity=hou.severityType.Error)
         ]]></scriptCode>
