@@ -702,6 +702,8 @@ class _CollectionSearchEdit(_SingleLineSearchEdit):
                                      reserve, frame.height())
 
     def _refresh_arrow_pixmaps(self):
+        if self.height() <= 0:
+            return
         dpr = self.devicePixelRatioF() if hasattr(self, 'devicePixelRatioF') else 1.0
         key = (self.height(), dpr)
         if self._arrow_pm_key == key or self._arrow_refreshing:
@@ -1972,6 +1974,16 @@ class AssetBrowserPanel(QWidget):
     def minimumSizeHint(self):
         return QSize(0, 0)
 
+    def _schedule_unstarve(self):
+        if not getattr(self, '_unstarve_pending', False):
+            self._unstarve_pending = True
+            QTimer.singleShot(0, self._unstarve)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.height() == 0:
+            self._schedule_unstarve()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         # Houdini's GL pane host (RE_WindowDrawable) sizes this shell manually,
@@ -1980,9 +1992,10 @@ class AssetBrowserPanel(QWidget):
         # tick so we never fight inside the host's own resize pass. A hidden
         # tab legitimately sits at 0 (_unstarve gates on isVisible).
         if self.height() == 0:
-            QTimer.singleShot(0, self._unstarve)
+            self._schedule_unstarve()
 
     def _unstarve(self):
+        self._unstarve_pending = False
         try:
             host = self.parentWidget()
             if (host is not None and self.height() == 0 and host.height() > 0
@@ -2537,50 +2550,63 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
                     return True
         return super().event(ev)
 
-    def _apply_panel_on_top(self):
+    def _apply_panel_on_top(self, force: bool = True):
         win = self.window()
+        if not force and win is getattr(self, '_last_on_top_window', None):
+            return
         try:
             import hou
             if win is hou.qt.mainWindow().window():
+                self._last_on_top_window = win
                 return  # docked — never touch the main window's level
         except Exception:
             return
+        self._last_on_top_window = win
         on_top = bool(machine_config.load().get('panel_on_top', _panel_on_top_default()))
         _set_window_on_top(win, on_top)
 
     def showEvent(self, event):
         super().showEvent(event)
         self._register_drop_consumer()
-        # Re-applied every show: float/dock transitions swap self.window().
-        self._apply_panel_on_top()
+        # Re-applied only when self.window() changes (float/dock transition) so
+        # normal tab toggles never touch HOM or read machine_config from disk.
+        self._apply_panel_on_top(force=False)
         if not getattr(self, '_initial_layout_done', False):
             self._initial_layout_done = True
             QTimer.singleShot(0, self._apply_initial_splitter_sizes)
             if self._should_prompt_ondemand():
                 QTimer.singleShot(0, self._prompt_ondemand_optin)
-        elif getattr(self, '_splitter_fit_provisional', False):
-            # Reopened still compressed; the provisional gate (cleared by a manual drag) keeps this off a user-set layout.
-            QTimer.singleShot(0, self._maybe_rearm_splitter_fit)
+        else:
+            if getattr(self, '_splitter_fit_provisional', False):
+                # Reopened still compressed; the provisional gate (cleared by a manual drag) keeps this off a user-set layout.
+                QTimer.singleShot(0, self._maybe_rearm_splitter_fit)
+            if self.width() > 0 and self.width() != getattr(self, '_last_squeezed_width', -1):
+                self._squeeze_toolbar()
 
     def hideEvent(self, event):
         # Houdini caches a closed panel's widget (no DeferredDelete fires), so drive external-drop claiming off visibility instead.
         self._unregister_drop_consumer()
-        import hou
-        # the pack picker parents to the main window, not this panel, so it outlives a closed browser unless closed here
-        picker = getattr(hou.session, '_soulassetlib_pack_picker', None)
-        if picker is not None:
-            try:
-                picker.close()
-            except RuntimeError:
-                pass
+        try:
+            import hou
+            # the pack picker parents to the main window, not this panel, so it outlives a closed browser unless closed here
+            picker = getattr(hou.session, '_soulassetlib_pack_picker', None)
+            if picker is not None:
+                try:
+                    picker.close()
+                except RuntimeError:
+                    pass
+        except Exception:
+            pass
         super().hideEvent(event)
 
     def changeEvent(self, event):
         # H22 theme edits (Edit > Color Theme) apply live to the app palette;
         # re-derive the palette-tracking tokens and restyle after the burst of
-        # PaletteChange / StyleChange events settles.
+        # PaletteChange / StyleChange events settles. Skip while hidden so tab
+        # switches never schedule redundant theme-token work.
         ev_type = event.type()
         if (ev_type in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange)
+                and self.isVisible()
                 and not getattr(self, '_palette_refresh_pending', False)):
             self._palette_refresh_pending = True
             QTimer.singleShot(100, self._on_app_palette_changed)
@@ -2638,6 +2664,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if not self.isVisible() or self.width() <= 0:
+            return
         self._squeeze_toolbar()
         self._maybe_rearm_splitter_fit()
 
@@ -2761,6 +2789,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             cf.setVisible(field_w > 0)
             if field_w > 0 and field_w != cf.width():
                 cf.setFixedWidth(field_w)
+            self._last_squeezed_width = self.width()
         finally:
             self._squeezing = False
 

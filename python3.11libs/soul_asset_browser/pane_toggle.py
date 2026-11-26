@@ -9,6 +9,68 @@ _PANEL_INTERFACE_NAME = 'SoulAssetBrowser'
 # to whichever tab (e.g. Parameter Interface) was open right before.
 _PREV_TAB_BY_PANE = {}
 
+# Cached browser tab lookup so repeated Alt+A toggles avoid scanning every
+# pane tab in the Houdini desktop on every press.
+_CACHED_BROWSER_TAB = None
+_CACHED_DESKTOP_KEY = None
+
+
+def clear_toggle_cache() -> None:
+    """Clear cached browser tab and previous-tab history (useful in tests/reloads)."""
+    global _CACHED_BROWSER_TAB, _CACHED_DESKTOP_KEY
+    _CACHED_BROWSER_TAB = None
+    _CACHED_DESKTOP_KEY = None
+    _PREV_TAB_BY_PANE.clear()
+
+
+def _is_qt_valid(obj) -> bool:
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except ImportError:
+        try:
+            from shiboken2 import isValid
+            return bool(isValid(obj))
+        except ImportError:
+            return True
+
+
+def _safe_tab_name(tab) -> str:
+    fn = getattr(tab, 'name', None)
+    if callable(fn):
+        try:
+            val = fn()
+            if val:
+                return str(val)
+        except Exception:
+            pass
+    return ''
+
+
+def _safe_same_tab(a, b) -> bool:
+    if a is b:
+        return True
+    if a is None or b is None:
+        return False
+    try:
+        return bool(a == b)
+    except Exception:
+        return False
+
+
+def _desktop_key(desktop):
+    fn = getattr(desktop, 'name', None)
+    if callable(fn):
+        try:
+            val = fn()
+            if val:
+                return ('name', str(val))
+        except Exception:
+            pass
+    return None
+
 
 def _pane_key(pane, fallback_tab=None):
     if pane is not None:
@@ -21,15 +83,9 @@ def _pane_key(pane, fallback_tab=None):
                         return (attr, val)
                 except Exception:
                     pass
-    if fallback_tab is not None:
-        fn = getattr(fallback_tab, 'name', None)
-        if callable(fn):
-            try:
-                val = fn()
-                if val:
-                    return ('tab', val)
-            except Exception:
-                pass
+    tab_name = _safe_tab_name(fallback_tab)
+    if tab_name:
+        return ('tab', tab_name)
     return ('obj', id(pane))
 
 
@@ -45,14 +101,42 @@ def _panel_size_for_screen():
     return (min(int(avail.width() * 0.70), 1800), min(int(avail.height() * 0.72), 1100))
 
 
+def _is_valid_browser_tab(tab, desktop, hou) -> bool:
+    if tab is None:
+        return False
+    try:
+        if tab.type() != hou.paneTabType.PythonPanel:
+            return False
+        iface = tab.activeInterface()
+        if iface is None or iface.name() != _PANEL_INTERFACE_NAME:
+            return False
+        pane = tab.pane()
+        if pane is None:
+            return False
+        pane_desktop_fn = getattr(pane, 'desktop', None)
+        if callable(pane_desktop_fn):
+            pane_desktop = pane_desktop_fn()
+            if pane_desktop is not None and _desktop_key(pane_desktop) != _desktop_key(desktop):
+                return False
+        return any(_safe_same_tab(t, tab) for t in pane.tabs())
+    except Exception:
+        return False
+
+
 def find_asset_browser_tab(desktop=None):
     """Return the preferred SoulAssetBrowser PythonPanel tab in *desktop*, or None."""
+    global _CACHED_BROWSER_TAB, _CACHED_DESKTOP_KEY
     import hou
 
     if desktop is None:
         desktop = hou.ui.curDesktop()
     if desktop is None:
         return None
+
+    dkey = _desktop_key(desktop)
+    if (dkey is not None and dkey == _CACHED_DESKTOP_KEY
+            and _is_valid_browser_tab(_CACHED_BROWSER_TAB, desktop, hou)):
+        return _CACHED_BROWSER_TAB
 
     candidates = []
     for tab in desktop.paneTabs():
@@ -66,25 +150,42 @@ def find_asset_browser_tab(desktop=None):
             continue
 
     if not candidates:
+        _CACHED_BROWSER_TAB = None
+        _CACHED_DESKTOP_KEY = None
         return None
 
-    def _rank(tab):
-        pane = tab.pane()
-        tabs = list(pane.tabs()) if pane is not None else []
-        has_parm = any(
-            getattr(t, 'type', lambda: None)() == hou.paneTabType.Parm
-            for t in tabs if t != tab
-        )
-        return (1 if len(tabs) > 1 else 0, 1 if has_parm else 0)
+    if len(candidates) > 1:
+        def _rank(tab):
+            try:
+                pane = tab.pane()
+                tabs = list(pane.tabs()) if pane is not None else []
+            except Exception:
+                tabs = []
+            has_parm = False
+            for t in tabs:
+                if _safe_same_tab(t, tab):
+                    continue
+                try:
+                    if t.type() == hou.paneTabType.Parm:
+                        has_parm = True
+                        break
+                except Exception:
+                    continue
+            return (1 if len(tabs) > 1 else 0, 1 if has_parm else 0)
 
-    candidates.sort(key=_rank, reverse=True)
-    return candidates[0]
+        candidates.sort(key=_rank, reverse=True)
+
+    best = candidates[0]
+    if dkey is not None:
+        _CACHED_BROWSER_TAB = best
+        _CACHED_DESKTOP_KEY = dkey
+    return best
 
 
 def _is_browser_currently_visible(tab, pane) -> bool:
     """True only when *tab* is genuinely the active, visible tab in *pane*."""
     try:
-        if pane is not None and pane.currentTab() != tab:
+        if pane is not None and not _safe_same_tab(pane.currentTab(), tab):
             return False
         if not tab.isCurrentTab():
             return False
@@ -94,8 +195,9 @@ def _is_browser_currently_visible(tab, pane) -> bool:
     try:
         import hou
         shell = getattr(hou.session, 'soul_asset_browser_panel', None)
-        if shell is not None and hasattr(shell, 'isVisible') and not shell.isVisible():
-            return False
+        if shell is not None and _is_qt_valid(shell) and hasattr(shell, 'isVisible'):
+            if not shell.isVisible():
+                return False
     except Exception:
         pass
     return True
@@ -105,12 +207,18 @@ def _switch_to_browse_subtab(search_text: Optional[str] = None, focus_search: bo
     try:
         import hou
         shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+        if not _is_qt_valid(shell):
+            return
         content = getattr(shell, '_content', None)
-        if content is None:
+        if content is None or not _is_qt_valid(content):
             return
         tabs = getattr(content, '_tabs', None)
         if tabs is not None and hasattr(tabs, 'setCurrentIndex'):
-            tabs.setCurrentIndex(0)
+            cur_fn = getattr(tabs, 'currentIndex', None)
+            if not callable(cur_fn) or cur_fn() != 0:
+                tabs.setCurrentIndex(0)
+        if not search_text and not focus_search:
+            return
         search = getattr(content, '_search', None)
         if search is None:
             return
@@ -128,8 +236,19 @@ def _switch_to_browse_subtab(search_text: Optional[str] = None, focus_search: bo
         pass
 
 
+def _close_quick_search_if_open() -> None:
+    try:
+        from . import quick_search
+        close_fn = getattr(quick_search, 'close_quick_search', None)
+        if callable(close_fn):
+            close_fn()
+    except Exception:
+        pass
+
+
 def open_floating_browser():
     """Raise an existing floating SoulAssetBrowser window or open a new one."""
+    global _CACHED_BROWSER_TAB, _CACHED_DESKTOP_KEY
     import hou
 
     desktop = hou.ui.curDesktop()
@@ -143,7 +262,7 @@ def open_floating_browser():
                     qt_win = getattr(panel, 'qtWindow', None)
                     if callable(qt_win):
                         w = qt_win()
-                        if w is not None:
+                        if w is not None and _is_qt_valid(w):
                             w.raise_()
                             w.activateWindow()
                     return tab
@@ -162,24 +281,53 @@ def open_floating_browser():
     panel.setSize(_panel_size_for_screen())
     tab = panel.panes()[0].currentTab()
     tab.setActiveInterface(iface)
+    dkey = _desktop_key(desktop)
+    if dkey is not None:
+        _CACHED_BROWSER_TAB = tab
+        _CACHED_DESKTOP_KEY = dkey
     return tab
 
 
-def _fallback_tab_in_pane(pane, browser_tab):
+def _resolve_live_prev_tab(prev_entry, tabs_in_pane, browser_tab):
+    """Safely resolve a remembered previous tab against *tabs_in_pane*."""
+    if prev_entry is None:
+        return None
+    if isinstance(prev_entry, tuple) and len(prev_entry) == 2:
+        prev_tab, prev_name = prev_entry
+    else:
+        prev_tab, prev_name = prev_entry, _safe_tab_name(prev_entry)
+
+    if prev_tab is not None and not _safe_same_tab(prev_tab, browser_tab):
+        for candidate in tabs_in_pane:
+            if _safe_same_tab(candidate, prev_tab):
+                return candidate
+
+    if prev_name:
+        for candidate in tabs_in_pane:
+            if not _safe_same_tab(candidate, browser_tab) and _safe_tab_name(candidate) == prev_name:
+                return candidate
+    return None
+
+
+def _fallback_tab_in_pane(tabs_in_pane, browser_tab):
     import hou
 
-    tabs = list(pane.tabs())
-    for candidate in tabs:
-        if candidate != browser_tab:
+    for candidate in tabs_in_pane:
+        if not _safe_same_tab(candidate, browser_tab):
             try:
                 if candidate.type() == hou.paneTabType.Parm:
                     return candidate
             except Exception:
                 pass
-    for candidate in tabs:
-        if candidate != browser_tab:
+    for candidate in tabs_in_pane:
+        if not _safe_same_tab(candidate, browser_tab):
             return candidate
     return None
+
+
+def _remember_prev_tab(key, current, browser_tab) -> None:
+    if current is not None and not _safe_same_tab(current, browser_tab):
+        _PREV_TAB_BY_PANE[key] = (current, _safe_tab_name(current))
 
 
 def toggle_asset_browser(focus_search: bool = False) -> bool:
@@ -190,34 +338,50 @@ def toggle_asset_browser(focus_search: bool = False) -> bool:
     """
     import hou
 
+    _close_quick_search_if_open()
+
     desktop = hou.ui.curDesktop()
     tab = find_asset_browser_tab(desktop)
     if tab is None:
         open_floating_browser()
-        _switch_to_browse_subtab(focus_search=focus_search)
+        if focus_search:
+            _switch_to_browse_subtab(focus_search=True)
         return True
 
-    pane = tab.pane()
+    try:
+        pane = tab.pane()
+    except Exception:
+        pane = None
     if pane is None:
         tab.setIsCurrentTab()
-        _switch_to_browse_subtab(focus_search=focus_search)
+        if focus_search:
+            _switch_to_browse_subtab(focus_search=True)
         return True
 
     key = _pane_key(pane, tab)
     if _is_browser_currently_visible(tab, pane):
-        prev = _PREV_TAB_BY_PANE.get(key)
-        tabs_in_pane = list(pane.tabs())
-        if prev is None or prev == tab or prev not in tabs_in_pane:
-            prev = _fallback_tab_in_pane(pane, tab)
-        if prev is not None and prev != tab:
-            prev.setIsCurrentTab()
+        try:
+            tabs_in_pane = list(pane.tabs())
+        except Exception:
+            tabs_in_pane = []
+        prev = _resolve_live_prev_tab(_PREV_TAB_BY_PANE.get(key), tabs_in_pane, tab)
+        if prev is None:
+            prev = _fallback_tab_in_pane(tabs_in_pane, tab)
+        if prev is not None and not _safe_same_tab(prev, tab):
+            try:
+                prev.setIsCurrentTab()
+            except Exception:
+                pass
         return False
 
-    current = pane.currentTab()
-    if current is not None and current != tab:
-        _PREV_TAB_BY_PANE[key] = current
+    try:
+        current = pane.currentTab()
+    except Exception:
+        current = None
+    _remember_prev_tab(key, current, tab)
     tab.setIsCurrentTab()
-    _switch_to_browse_subtab(focus_search=focus_search)
+    if focus_search:
+        _switch_to_browse_subtab(focus_search=True)
     return True
 
 
@@ -230,11 +394,16 @@ def focus_asset_browser(search_text: Optional[str] = None) -> bool:
     if tab is None:
         open_floating_browser()
     else:
-        pane = tab.pane()
+        try:
+            pane = tab.pane()
+        except Exception:
+            pane = None
         if pane is not None and not _is_browser_currently_visible(tab, pane):
-            current = pane.currentTab()
-            if current is not None and current != tab:
-                _PREV_TAB_BY_PANE[_pane_key(pane, tab)] = current
+            try:
+                current = pane.currentTab()
+            except Exception:
+                current = None
+            _remember_prev_tab(_pane_key(pane, tab), current, tab)
         tab.setIsCurrentTab()
     _switch_to_browse_subtab(search_text=search_text or None, focus_search=bool(search_text))
     return True

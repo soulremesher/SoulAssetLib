@@ -87,6 +87,56 @@ class ShortcutTests(unittest.TestCase):
             self.assertEqual(loaded['quick_search'], 'Alt+Space')
             self.assertEqual(loaded['toggle_panel'], 'Alt+A')
 
+    def test_shortcut_manager_nested_suspend_resume_and_fast_compile(self):
+        mgr = shortcuts.ShortcutManager()
+        self.assertFalse(mgr._suspended)
+        mgr.suspend()
+        mgr.suspend()
+        self.assertTrue(mgr._suspended)
+        mgr.resume()
+        self.assertTrue(mgr._suspended)
+        mgr.resume()
+        self.assertFalse(mgr._suspended)
+        mgr.resume()  # clamps at 0
+        self.assertFalse(mgr._suspended)
+
+        # Headless fake Qt dict to verify O(1) combo compilation
+        key_codes = {'A': 65, 'S': 83, 'Tab': 0x01000001, 'Return': 0x01000004}
+
+        class _FakeSeq:
+            def __init__(self, tok):
+                self._k = key_codes.get(tok, 0)
+
+            def count(self):
+                return 1 if self._k else 0
+
+            def __getitem__(self, idx):
+                return self._k
+
+        fake_qt = {
+            'QKeySequence': _FakeSeq,
+            'ctrl_bit': 0x04000000,
+            'alt_bit': 0x08000000,
+            'shift_bit': 0x02000000,
+            'meta_bit': 0x10000000,
+            'key_unknown': 0x01FFFFFF,
+            'key_tab': 0x01000001,
+            'key_backtab': 0x01000002,
+            'key_return': 0x01000004,
+            'key_enter': 0x01000005,
+        }
+        fast_map, watched, unmapped = shortcuts._compile_qt_combo_map(
+            {'Alt+A': 'toggle_panel', 'Alt+S': 'quick_search', 'Shift+Tab': 'custom_tab'},
+            fake_qt,
+        )
+        self.assertFalse(unmapped)
+        self.assertIn(65, watched)
+        self.assertIn(83, watched)
+        self.assertIn(0x01000002, watched)  # Key_Backtab alias for Shift+Tab
+        self.assertEqual(fast_map[(0x08000000, 65)][0], 'toggle_panel')
+        self.assertEqual(fast_map[(0x08000000, 83)][0], 'quick_search')
+        self.assertEqual(fast_map[(0x02000000, 0x01000002)][0], 'custom_tab')
+
 
 class _MockTab:
     def __init__(self, tab_type, name, iface_name=None, pane=None):
@@ -136,7 +186,7 @@ class _MockPane:
 
 class PaneToggleTests(unittest.TestCase):
     def setUp(self):
-        pane_toggle._PREV_TAB_BY_PANE.clear()
+        pane_toggle.clear_toggle_cache()
 
     def test_toggle_between_parm_and_asset_browser_without_stealing_search_focus(self):
         import hou
@@ -227,6 +277,53 @@ class PaneToggleTests(unittest.TestCase):
             search_mock.setPlainText.assert_called_with('brick wall')
             search_mock.selectAll.assert_called_once()
 
+    def test_find_browser_tab_caches_on_named_desktop_and_handles_deleted_prev_tab(self):
+        import hou
+        pane = _MockPane(77)
+        parm_tab = _MockTab(hou.paneTabType.Parm, 'parm1', pane=pane)
+        browser_tab = _MockTab(hou.paneTabType.PythonPanel, 'sal1', iface_name='SoulAssetBrowser', pane=pane)
+        pane._tabs = [parm_tab, browser_tab]
+        pane._current = parm_tab
+
+        pane_tabs_calls = {'n': 0}
+
+        def _pane_tabs():
+            pane_tabs_calls['n'] += 1
+            return list(pane._tabs)
+
+        desktop = SimpleNamespace(
+            name=lambda: 'Build',
+            paneTabs=_pane_tabs,
+            floatingPanels=lambda: [],
+        )
+        tabs_mock = MagicMock()
+        hou.session.soul_asset_browser_panel = SimpleNamespace(
+            isVisible=lambda: pane.currentTab() is browser_tab,
+            _content=SimpleNamespace(_tabs=tabs_mock, _search=MagicMock()),
+        )
+
+        with patch.object(hou.ui, 'curDesktop', return_value=desktop):
+            # Repeated toggles should reuse the cached browser tab without re-scanning desktop.paneTabs()
+            self.assertTrue(pane_toggle.toggle_asset_browser())
+            self.assertFalse(pane_toggle.toggle_asset_browser())
+            self.assertTrue(pane_toggle.toggle_asset_browser())
+            self.assertEqual(pane_tabs_calls['n'], 1)
+            # Plain Alt+A toggle should not yank the user off their current sub-tab.
+            tabs_mock.setCurrentIndex.assert_not_called()
+
+            # Simulate Houdini ObjectWasDeleted on remembered previous tab
+            class _DeadTab:
+                def __eq__(self, _other):
+                    raise RuntimeError('ObjectWasDeleted')
+
+                def name(self):
+                    raise RuntimeError('ObjectWasDeleted')
+
+            key = pane_toggle._pane_key(pane, browser_tab)
+            pane_toggle._PREV_TAB_BY_PANE[key] = (_DeadTab(), 'deleted_tab')
+            self.assertFalse(pane_toggle.toggle_asset_browser())
+            self.assertIs(pane.currentTab(), parm_tab)
+
 
 def _make_entry(name, asset_type='model', lib_name='StudioLib', folder='Props/Wood', tags=()):
     lib = SimpleNamespace(name=lib_name, root='F:/Assets')
@@ -244,6 +341,7 @@ class QuickSearchTests(unittest.TestCase):
     def setUp(self):
         quick_search._RECENT_KEYS.clear()
         quick_search._PLACING = False
+        quick_search.clear_search_caches()
 
     def test_parse_query_prefixes_and_tokens(self):
         self.assertEqual(quick_search.parse_query('m: Red Brick'), ('m', ['red', 'brick']))
@@ -319,6 +417,52 @@ class QuickSearchTests(unittest.TestCase):
             ok_none = quick_search.import_entry_interactive(entry, panel_content=panel_content)
         self.assertFalse(ok_none)
         mock_loader.load.assert_not_called()
+
+    def test_search_index_caching_and_large_catalog_performance(self):
+        import time
+
+        entries = [
+            _make_entry(f'Asset_{i:04d}', 'material' if i % 2 == 0 else 'model', folder=f'Cat{i % 20}/Sub')
+            for i in range(3000)
+        ]
+        target = _make_entry('Hero_Brick_Wall', 'material', folder='Architecture/Bricks', tags=['weathered'])
+        entries.append(target)
+        entries.append(_make_entry('IgnoreFolder', 'folder'))
+
+        idx1 = quick_search.get_search_index(entries)
+        idx2 = quick_search.get_search_index(entries)
+        self.assertIs(idx1, idx2)
+        self.assertEqual(len(idx1), 3001)  # folder excluded
+
+        t0 = time.perf_counter()
+        for q in ('brick', 'm: hero brick', 'weathered', 'asset_1234', ''):
+            res = idx1.search(q, limit=30)
+            self.assertLessEqual(len(res), 30)
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 0.5)
+        self.assertEqual(idx1.search('m: hero brick', limit=5)[0].name, 'Hero_Brick_Wall')
+
+    def test_extract_panel_tags_prefers_in_memory_tag_index_without_sqlite(self):
+        store_mock = MagicMock()
+        panel_content = SimpleNamespace(
+            _tag_index=SimpleNamespace(custom={'k1': {'stone'}}),
+            _tag_store=store_mock,
+        )
+        tags = quick_search._extract_panel_tags(panel_content)
+        self.assertEqual(tags, {'k1': {'stone'}})
+        store_mock.assignments.assert_not_called()
+
+    def test_icon_cache_bounded_lru(self):
+        quick_search.clear_search_caches()
+        with patch.object(quick_search, '_MAX_ICON_CACHE', 3):
+            quick_search._put_icon_cache('a', 'icon_a')
+            quick_search._put_icon_cache('b', 'icon_b')
+            quick_search._put_icon_cache('c', 'icon_c')
+            self.assertEqual(quick_search._get_icon_cache('a'), 'icon_a')
+            quick_search._put_icon_cache('d', 'icon_d')
+            self.assertIsNone(quick_search._get_icon_cache('b'))
+            self.assertEqual(quick_search._get_icon_cache('a'), 'icon_a')
+            self.assertEqual(quick_search._get_icon_cache('d'), 'icon_d')
 
 
 if __name__ == '__main__':

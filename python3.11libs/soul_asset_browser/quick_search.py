@@ -1,6 +1,9 @@
 """FX-Console-style quick-search palette with interactive Houdini placement."""
 from __future__ import annotations
 
+from collections import OrderedDict
+from dataclasses import dataclass
+import heapq
 import json
 import os
 import re
@@ -24,6 +27,26 @@ _RECENT_KEYS: List[Tuple[str, str, str]] = []
 _MAX_RECENT = 30
 _ACTIVE_DIALOG = None
 _PLACING = False
+
+# Bounded caches to keep popup open and per-keystroke filtering instantaneous.
+_INDEX_CACHE_SIG = None
+_INDEX_CACHE_OBJ: Optional['SearchIndex'] = None
+_COLD_CACHE_SIG = None
+_COLD_CACHE_DATA = None
+_ICON_CACHE: 'OrderedDict[str, object]' = OrderedDict()
+_MAX_ICON_CACHE = 512
+_ICON_BATCH_SIZE = 6
+_SEARCH_DEBOUNCE_MS = 25
+
+
+def clear_search_caches() -> None:
+    """Drop cached search index, cold disk snapshot, and thumbnail icons."""
+    global _INDEX_CACHE_SIG, _INDEX_CACHE_OBJ, _COLD_CACHE_SIG, _COLD_CACHE_DATA
+    _INDEX_CACHE_SIG = None
+    _INDEX_CACHE_OBJ = None
+    _COLD_CACHE_SIG = None
+    _COLD_CACHE_DATA = None
+    _ICON_CACHE.clear()
 
 
 def record_recent_entry(entry) -> None:
@@ -91,6 +114,192 @@ def _entry_tags(entry, tag_lookup: Optional[Dict[str, Iterable[str]]]) -> Tuple[
     return tuple(tags)
 
 
+def _entry_subtitle(entry) -> str:
+    atype = (getattr(entry, 'asset_type', '') or '').upper()
+    lib = getattr(entry, 'library', None)
+    lib_name = getattr(lib, 'name', '') or ''
+    folder = getattr(entry, 'folder_path', '') or ''
+    lib_root = getattr(lib, 'root', '') or ''
+    rel_folder = ''
+    if folder and lib_root:
+        try:
+            rel_folder = os.path.relpath(folder, lib_root)
+            if rel_folder == '.':
+                rel_folder = ''
+        except ValueError:
+            rel_folder = os.path.basename(folder)
+    elif folder:
+        rel_folder = os.path.basename(folder)
+    parts = [p for p in (atype, lib_name, rel_folder.replace('\\', '/')) if p]
+    return '  •  '.join(parts)
+
+
+@dataclass(slots=True)
+class _IndexedEntry:
+    entry: object
+    asset_type: str
+    name: str
+    name_words: Tuple[str, ...]
+    tags: Tuple[str, ...]
+    tags_set: frozenset
+    folder: str
+    lib_name: str
+    fav_key: Tuple[str, str, str]
+    subtitle: str
+
+
+class SearchIndex:
+    """Pre-normalized in-memory index for fast repeated searches across thousands of assets."""
+
+    def __init__(
+        self,
+        entries: Iterable,
+        tag_lookup: Optional[Dict[str, Iterable[str]]] = None,
+    ):
+        items: List[_IndexedEntry] = []
+        subtitles: Dict[int, str] = {}
+        for entry in entries or ():
+            atype = (getattr(entry, 'asset_type', '') or '').casefold()
+            if atype == 'folder':
+                continue
+            name = (getattr(entry, 'name', '') or '').casefold()
+            name_words = tuple(w for w in _TOKEN_SPLIT_RE.split(name) if w)
+            tags = _entry_tags(entry, tag_lookup)
+            folder = (getattr(entry, 'folder_path', '') or '').replace('\\', '/').casefold()
+            lib_obj = getattr(entry, 'library', None)
+            lib_name = (getattr(lib_obj, 'name', '') or '').casefold()
+            fav_key = favorite_entry_key(entry)
+            subtitle = _entry_subtitle(entry)
+            subtitles[id(entry)] = subtitle
+            items.append(_IndexedEntry(
+                entry=entry,
+                asset_type=atype,
+                name=name,
+                name_words=name_words,
+                tags=tags,
+                tags_set=frozenset(tags),
+                folder=folder,
+                lib_name=lib_name,
+                fav_key=fav_key,
+                subtitle=subtitle,
+            ))
+        self.items: Tuple[_IndexedEntry, ...] = tuple(items)
+        self._subtitles = subtitles
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def subtitle_for(self, entry) -> str:
+        cached = self._subtitles.get(id(entry))
+        if cached is not None:
+            return cached
+        return _entry_subtitle(entry)
+
+    def search(
+        self,
+        query: str,
+        *,
+        favorites: Optional[set] = None,
+        recent_keys_seq: Optional[Sequence[Tuple[str, str, str]]] = None,
+        limit: int = 30,
+    ) -> List:
+        """Filter, rank, and return top *limit* entries for *query*."""
+        if limit <= 0 or not self.items:
+            return []
+
+        prefix, tokens = parse_query(query)
+        favs = favorites if favorites is not None else ()
+        recent_list = recent_keys_seq if recent_keys_seq is not None else _RECENT_KEYS
+        recent_map = {k: idx for idx, k in enumerate(recent_list)} if recent_list else {}
+        allowed_types = TYPE_PREFIXES.get(prefix) if prefix else None
+        fav_only = prefix == 'f'
+
+        scored = []
+        for idx, item in enumerate(self.items):
+            if fav_only:
+                if item.fav_key not in favs:
+                    continue
+            elif allowed_types is not None and item.asset_type not in allowed_types:
+                continue
+
+            if not tokens:
+                total = 10.0
+            else:
+                total = 0.0
+                name = item.name
+                name_words = item.name_words
+                tags = item.tags
+                tags_set = item.tags_set
+                folder = item.folder
+                lib_name = item.lib_name
+                atype = item.asset_type
+                matched = True
+                for tok in tokens:
+                    if name == tok:
+                        best = 120.0
+                    elif name.startswith(tok):
+                        best = 90.0
+                    elif any(w.startswith(tok) for w in name_words):
+                        best = 70.0
+                    elif tok in name:
+                        best = 50.0
+                    elif tok in tags_set:
+                        best = 55.0
+                    elif any(tok in t for t in tags):
+                        best = 35.0
+                    elif tok in folder:
+                        best = 20.0
+                    elif tok in lib_name:
+                        best = 15.0
+                    elif tok in atype:
+                        best = 12.0
+                    else:
+                        matched = False
+                        break
+                    total += best
+                if not matched:
+                    continue
+
+            if favs and item.fav_key in favs:
+                total += 8.0
+            if recent_map:
+                rr = recent_map.get(item.fav_key)
+                if rr is not None:
+                    total += max(1.0, 25.0 - float(rr))
+
+            scored.append((-total, item.name, item.lib_name, idx, item.entry))
+
+        if len(scored) <= limit:
+            scored.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
+            top = scored
+        else:
+            top = heapq.nsmallest(limit, scored, key=lambda row: (row[0], row[1], row[2], row[3]))
+        return [row[4] for row in top]
+
+
+def get_search_index(
+    entries: Sequence,
+    tag_lookup: Optional[Dict[str, Iterable[str]]] = None,
+) -> SearchIndex:
+    """Return a cached SearchIndex when *entries* and *tag_lookup* are unchanged."""
+    global _INDEX_CACHE_SIG, _INDEX_CACHE_OBJ
+    n = len(entries) if entries is not None else 0
+    sig = (
+        id(entries),
+        n,
+        id(entries[0]) if n else 0,
+        id(entries[-1]) if n else 0,
+        id(tag_lookup),
+        len(tag_lookup) if tag_lookup else 0,
+    )
+    if _INDEX_CACHE_OBJ is not None and _INDEX_CACHE_SIG == sig:
+        return _INDEX_CACHE_OBJ
+    idx = SearchIndex(entries, tag_lookup=tag_lookup)
+    _INDEX_CACHE_SIG = sig
+    _INDEX_CACHE_OBJ = idx
+    return idx
+
+
 def score_entry(
     entry,
     tokens: Sequence[str],
@@ -152,42 +361,16 @@ def search_entries(
     favorites: Optional[set] = None,
     recent_keys_seq: Optional[Sequence[Tuple[str, str, str]]] = None,
     limit: int = 30,
+    index: Optional[SearchIndex] = None,
 ) -> List:
     """Filter, rank, and slice *entries* for *query*."""
-    prefix, tokens = parse_query(query)
-    favs = favorites if favorites is not None else set()
-    recent_list = recent_keys_seq if recent_keys_seq is not None else _RECENT_KEYS
-    recent_map = {k: idx for idx, k in enumerate(recent_list)}
-    allowed_types = TYPE_PREFIXES.get(prefix) if prefix else None
-
-    scored = []
-    for entry in entries or ():
-        atype = (getattr(entry, 'asset_type', '') or '').casefold()
-        if atype == 'folder':
-            continue
-        if prefix == 'f':
-            if favorite_entry_key(entry) not in favs:
-                continue
-        elif allowed_types is not None and atype not in allowed_types:
-            continue
-
-        ekey = favorite_entry_key(entry)
-        is_fav = ekey in favs
-        tags = _entry_tags(entry, tag_lookup)
-        sc = score_entry(
-            entry,
-            tokens,
-            tags_for_entry=tags,
-            recent_rank=recent_map.get(ekey),
-            is_favorite=is_fav,
-        )
-        if sc is None:
-            continue
-        lib_name = (getattr(getattr(entry, 'library', None), 'name', '') or '').casefold()
-        scored.append((-sc, (getattr(entry, 'name', '') or '').casefold(), lib_name, entry))
-
-    scored.sort(key=lambda item: (item[0], item[1], item[2]))
-    return [item[3] for item in scored[:limit]]
+    idx = index if index is not None else SearchIndex(entries, tag_lookup=tag_lookup)
+    return idx.search(
+        query,
+        favorites=favorites,
+        recent_keys_seq=recent_keys_seq,
+        limit=limit,
+    )
 
 
 def _package_root() -> str:
@@ -208,6 +391,12 @@ def _load_config_dict() -> dict:
 
 
 def _extract_panel_tags(panel_content) -> Dict[str, Iterable[str]]:
+    # Prefer the in-memory TagIndex custom map to avoid synchronous SQLite reads
+    # every time the Quick Search popup opens.
+    tag_index = getattr(panel_content, '_tag_index', None)
+    custom = getattr(tag_index, 'custom', None)
+    if isinstance(custom, dict):
+        return custom
     store = getattr(panel_content, '_tag_store', None)
     if store is None:
         return {}
@@ -217,8 +406,34 @@ def _extract_panel_tags(panel_content) -> Dict[str, Iterable[str]]:
         return {}
 
 
+def _safe_mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return -1.0
+
+
+def _cold_cache_signature(pkg_root: str, scan_dir: str) -> tuple:
+    cfg_mtime = _safe_mtime(os.path.join(pkg_root, 'user_libraries.json'))
+    fav_mtime = _safe_mtime(os.path.join(pkg_root, 'favorites.json'))
+    tag_mtime = _safe_mtime(os.path.join(pkg_root, 'asset_tags.sqlite3'))
+    scan_dir_mtime = _safe_mtime(scan_dir)
+    scan_files = ()
+    try:
+        if os.path.isdir(scan_dir):
+            scan_files = tuple(sorted(
+                (entry.name, entry.stat().st_mtime)
+                for entry in os.scandir(scan_dir)
+                if entry.name.endswith('.json')
+            ))
+    except OSError:
+        scan_files = ()
+    return (cfg_mtime, fav_mtime, tag_mtime, scan_dir_mtime, scan_files)
+
+
 def collect_available_entries():
     """Return (entries, panel_content, favorites, tag_lookup) without forcing a disk scan."""
+    global _COLD_CACHE_SIG, _COLD_CACHE_DATA
     panel_content = None
     try:
         import hou
@@ -229,13 +444,21 @@ def collect_available_entries():
 
     if panel_content is not None and getattr(panel_content, '_all_entries', None):
         return (
-            list(panel_content._all_entries),
+            panel_content._all_entries,
             panel_content,
             set(getattr(panel_content, '_favorites', ())),
             _extract_panel_tags(panel_content),
         )
 
-    # Panel hasn't been opened yet — read disk scan caches cleanly without blocking.
+    # Panel hasn't been opened yet — read disk scan caches cleanly and memoize
+    # by file mtimes so subsequent Alt+S opens are instantaneous.
+    pkg_root = _package_root()
+    scan_dir = os.path.join(os.environ.get('SOUL_ASSET_BROWSER', '') or pkg_root, 'cache', 'scan')
+    sig = _cold_cache_signature(pkg_root, scan_dir)
+    if _COLD_CACHE_DATA is not None and _COLD_CACHE_SIG == sig:
+        entries, favs, tag_lookup = _COLD_CACHE_DATA
+        return entries, panel_content, favs, tag_lookup
+
     from . import library_paths, machine_config
     from .libraries.generic import GenericLibraryProvider
     from .scan_cache import load_scan_cache
@@ -244,8 +467,6 @@ def collect_available_entries():
     machine_config.apply_env(machine_config.load())
     disabled = set(machine_config.disabled_names())
     cfg = _load_config_dict()
-    pkg_root = _package_root()
-    scan_dir = os.path.join(os.environ.get('SOUL_ASSET_BROWSER', '') or pkg_root, 'cache', 'scan')
     prefer_16bit = bool(cfg.get('prefer_16bit_textures', False))
     numbered_default = cfg.get('numbered_files_default', 'auto')
 
@@ -282,6 +503,8 @@ def collect_available_entries():
         except Exception:
             tag_lookup = {}
 
+    _COLD_CACHE_SIG = sig
+    _COLD_CACHE_DATA = (entries, favs, tag_lookup)
     return entries, panel_content, favs, tag_lookup
 
 
@@ -401,6 +624,40 @@ def import_entry_interactive(entry, panel_content=None) -> bool:
 # Frameless Qt Quick-Search Popup
 # ---------------------------------------------------------------------------
 
+def _is_qt_valid(obj) -> bool:
+    if obj is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(obj))
+    except ImportError:
+        try:
+            from shiboken2 import isValid
+            return bool(isValid(obj))
+        except ImportError:
+            return True
+
+
+def close_quick_search() -> bool:
+    """Close the active Quick Search popup if open. Returns True if closed."""
+    global _ACTIVE_DIALOG
+    dlg = _ACTIVE_DIALOG
+    if dlg is None:
+        return False
+    if not _is_qt_valid(dlg):
+        _ACTIVE_DIALOG = None
+        return False
+    try:
+        was_visible = bool(dlg.isVisible())
+        if was_visible:
+            dlg.close()
+        _ACTIVE_DIALOG = None
+        return was_visible
+    except Exception:
+        _ACTIVE_DIALOG = None
+        return False
+
+
 def _cache_root(panel_content) -> str:
     if panel_content is not None:
         val = getattr(panel_content, '_thumbnail_cache_path', '') or ''
@@ -416,23 +673,18 @@ def _cache_root(panel_content) -> str:
     return os.path.join(_package_root(), 'cache', 'thumbnails')
 
 
-def _entry_subtitle(entry) -> str:
-    atype = (getattr(entry, 'asset_type', '') or '').upper()
-    lib_name = getattr(getattr(entry, 'library', None), 'name', '') or ''
-    folder = getattr(entry, 'folder_path', '') or ''
-    lib_root = getattr(getattr(entry, 'library', None), 'root', '') or ''
-    rel_folder = ''
-    if folder and lib_root:
-        try:
-            rel_folder = os.path.relpath(folder, lib_root)
-            if rel_folder == '.':
-                rel_folder = ''
-        except ValueError:
-            rel_folder = os.path.basename(folder)
-    elif folder:
-        rel_folder = os.path.basename(folder)
-    parts = [p for p in (atype, lib_name, rel_folder.replace('\\', '/')) if p]
-    return '  •  '.join(parts)
+def _put_icon_cache(key: str, icon) -> None:
+    _ICON_CACHE[key] = icon
+    _ICON_CACHE.move_to_end(key)
+    while len(_ICON_CACHE) > _MAX_ICON_CACHE:
+        _ICON_CACHE.popitem(last=False)
+
+
+def _get_icon_cache(key: str):
+    icon = _ICON_CACHE.get(key)
+    if icon is not None:
+        _ICON_CACHE.move_to_end(key)
+    return icon
 
 
 def show_quick_search() -> None:
@@ -441,7 +693,7 @@ def show_quick_search() -> None:
 
     try:
         from PySide6.QtCore import Qt, QEvent, QSize, QTimer
-        from PySide6.QtGui import QCursor, QIcon, QPixmap
+        from PySide6.QtGui import QCursor, QIcon, QImageReader, QPixmap
         from PySide6.QtWidgets import (
             QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit,
             QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
@@ -449,25 +701,21 @@ def show_quick_search() -> None:
         pyside6 = True
     except ImportError:
         from PySide2.QtCore import Qt, QEvent, QSize, QTimer
-        from PySide2.QtGui import QCursor, QIcon, QPixmap
+        from PySide2.QtGui import QCursor, QIcon, QImageReader, QPixmap
         from PySide2.QtWidgets import (
             QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit,
             QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
         )
         pyside6 = False
 
-    if _ACTIVE_DIALOG is not None:
-        try:
-            if _ACTIVE_DIALOG.isVisible():
-                _ACTIVE_DIALOG.close()
-                return
-        except Exception:
-            _ACTIVE_DIALOG = None
+    if close_quick_search():
+        return
 
     from .theme import theme
     from .thumbnail_cache import cached_thumb_if_valid
 
     entries, panel_content, favorites, tag_lookup = collect_available_entries()
+    search_index = get_search_index(entries, tag_lookup=tag_lookup)
     cache_root = _cache_root(panel_content)
 
     _POPUP = Qt.WindowType.Popup if pyside6 else Qt.Popup
@@ -485,6 +733,9 @@ def show_quick_search() -> None:
     _ROLE_ENTRY = Qt.ItemDataRole.UserRole.value if pyside6 else Qt.UserRole
     _NO_SCROLL_H = Qt.ScrollBarPolicy.ScrollBarAlwaysOff if pyside6 else Qt.ScrollBarAlwaysOff
     _HAND = Qt.CursorShape.PointingHandCursor if pyside6 else Qt.PointingHandCursor
+    _KEEP_AR = Qt.AspectRatioMode.KeepAspectRatio if pyside6 else Qt.KeepAspectRatio
+    _EMPTY_ICON = QIcon()
+    _ICON_DECODE_PX = 48
 
     def _hou_parent():
         try:
@@ -495,10 +746,32 @@ def show_quick_search() -> None:
             pass
         return None
 
+    def _decode_scaled_icon(preview_path: str) -> Optional[QIcon]:
+        cached = cached_thumb_if_valid(preview_path, cache_root)
+        path = cached or (preview_path if os.path.isfile(preview_path) else '')
+        if not path:
+            return None
+        reader = QImageReader(path)
+        orig = reader.size()
+        if orig.isValid() and (orig.width() > _ICON_DECODE_PX or orig.height() > _ICON_DECODE_PX):
+            reader.setScaledSize(orig.scaled(_ICON_DECODE_PX, _ICON_DECODE_PX, _KEEP_AR))
+        img = reader.read()
+        if img.isNull():
+            pm = QPixmap(path)
+            if pm.isNull():
+                return None
+            return QIcon(pm)
+        return QIcon(QPixmap.fromImage(img))
+
     class QuickSearchDialog(QDialog):
         def __init__(self, parent=None):
             super().__init__(parent)
             self._committed = False
+            self._populate_gen = 0
+            self._pending_icons: List[Tuple[int, str]] = []
+            self._missing_thumbs = set()
+            self._pending_query: Optional[str] = None
+
             self.setWindowFlags(_POPUP | _FRAMELESS)
             self.setObjectName('SoulQuickSearchPopup')
             self.setMinimumWidth(460)
@@ -537,6 +810,11 @@ def show_quick_search() -> None:
                 f' background: {theme.tab_hover_bg};'
                 f'}}'
             )
+
+            self._search_timer = QTimer(self)
+            self._search_timer.setSingleShot(True)
+            self._search_timer.setInterval(_SEARCH_DEBOUNCE_MS)
+            self._search_timer.timeout.connect(self._flush_pending_query)
 
             root = QVBoxLayout(self)
             root.setContentsMargins(10, 10, 10, 8)
@@ -588,46 +866,85 @@ def show_quick_search() -> None:
 
             self._populate('')
 
-        def _thumb_icon(self, entry) -> QIcon:
-            pp = getattr(entry, 'preview_path', '') or ''
-            cached = cached_thumb_if_valid(pp, cache_root) if pp else None
-            path = cached or (pp if pp and os.path.isfile(pp) else '')
-            if path:
-                pm = QPixmap(path)
-                if not pm.isNull():
-                    return QIcon(pm)
-            return QIcon()
-
         def _on_text_changed(self, text: str) -> None:
-            self._populate(text)
+            self._pending_query = text
+            self._search_timer.start()
+
+        def _flush_pending_query(self) -> None:
+            if self._search_timer.isActive():
+                self._search_timer.stop()
+            if self._pending_query is not None:
+                q = self._pending_query
+                self._pending_query = None
+                self._populate(q)
 
         def _populate(self, query: str) -> None:
-            self._list.clear()
-            matches = search_entries(
-                entries,
+            self._populate_gen += 1
+            gen = self._populate_gen
+            self._pending_icons = []
+
+            matches = search_index.search(
                 query,
-                tag_lookup=tag_lookup,
                 favorites=favorites,
                 limit=30,
             )
-            if not entries:
+            if not search_index:
                 self._count_lbl.setText('No cached assets')
             else:
                 self._count_lbl.setText(f'{len(matches)} shown')
 
-            for entry in matches:
-                item = QListWidgetItem(
-                    self._thumb_icon(entry),
-                    f'{entry.name}\n{_entry_subtitle(entry)}',
-                )
-                item.setSizeHint(QSize(0, 44))
-                item.setData(_ROLE_ENTRY, entry)
-                self._list.addItem(item)
+            self._list.setUpdatesEnabled(False)
+            try:
+                self._list.clear()
+                for row_idx, entry in enumerate(matches):
+                    pp = getattr(entry, 'preview_path', '') or ''
+                    icon = _get_icon_cache(pp) if pp else None
+                    if icon is None:
+                        icon = _EMPTY_ICON
+                        if pp and pp not in self._missing_thumbs:
+                            self._pending_icons.append((row_idx, pp))
+                    item = QListWidgetItem(
+                        icon,
+                        f'{entry.name}\n{search_index.subtitle_for(entry)}',
+                    )
+                    item.setSizeHint(QSize(0, 44))
+                    item.setData(_ROLE_ENTRY, entry)
+                    self._list.addItem(item)
 
-            if self._list.count() > 0:
-                self._list.setCurrentRow(0)
+                if self._list.count() > 0:
+                    self._list.setCurrentRow(0)
+                    self._list.scrollToTop()
+            finally:
+                self._list.setUpdatesEnabled(True)
+
+            if self._pending_icons:
+                QTimer.singleShot(0, lambda g=gen: self._load_icon_batch(g))
+
+        def _load_icon_batch(self, gen: int) -> None:
+            if gen != self._populate_gen or not self.isVisible():
+                return
+            batch = self._pending_icons[:_ICON_BATCH_SIZE]
+            del self._pending_icons[:_ICON_BATCH_SIZE]
+            for row_idx, pp in batch:
+                if gen != self._populate_gen:
+                    return
+                item = self._list.item(row_idx)
+                if item is None:
+                    continue
+                icon = _get_icon_cache(pp)
+                if icon is None:
+                    icon = _decode_scaled_icon(pp)
+                    if icon is not None:
+                        _put_icon_cache(pp, icon)
+                    else:
+                        self._missing_thumbs.add(pp)
+                        continue
+                item.setIcon(icon)
+            if self._pending_icons and gen == self._populate_gen and self.isVisible():
+                QTimer.singleShot(0, lambda g=gen: self._load_icon_batch(g))
 
         def _selected_entry(self):
+            self._flush_pending_query()
             item = self._list.currentItem()
             if item is None:
                 return None
@@ -659,6 +976,7 @@ def show_quick_search() -> None:
             QTimer.singleShot(0, lambda q=(query or None): focus_asset_browser(search_text=q))
 
         def _move_selection(self, delta: int) -> None:
+            self._flush_pending_query()
             count = self._list.count()
             if count <= 0:
                 return
@@ -668,6 +986,23 @@ def show_quick_search() -> None:
             else:
                 new_row = max(0, min(count - 1, row + delta))
             self._list.setCurrentRow(new_row)
+
+        def _teardown(self) -> None:
+            global _ACTIVE_DIALOG
+            self._populate_gen += 1
+            self._pending_icons.clear()
+            if self._search_timer.isActive():
+                self._search_timer.stop()
+            if _ACTIVE_DIALOG is self:
+                _ACTIVE_DIALOG = None
+
+        def hideEvent(self, ev):
+            self._teardown()
+            super().hideEvent(ev)
+
+        def closeEvent(self, ev):
+            self._teardown()
+            super().closeEvent(ev)
 
         def eventFilter(self, obj, ev):
             if obj is self._input:

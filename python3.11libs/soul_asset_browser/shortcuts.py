@@ -219,7 +219,17 @@ def run_action(action_id: str) -> bool:
 # Lazy Qt integration & QApplication event-filter shortcut manager
 # ---------------------------------------------------------------------------
 
+_QT_CACHE = None
+
+
+def _enum_int(val) -> int:
+    return int(val.value) if hasattr(val, 'value') else int(val)
+
+
 def _import_qt():
+    global _QT_CACHE
+    if _QT_CACHE is not None:
+        return _QT_CACHE
     try:
         from PySide6.QtCore import Qt, QEvent, QObject, QTimer, Signal
         from PySide6.QtGui import QKeySequence
@@ -236,7 +246,23 @@ def _import_qt():
             QLineEdit, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
         )
         pyside6 = False
-    return {
+
+    ctrl_mod = Qt.KeyboardModifier.ControlModifier if pyside6 else Qt.ControlModifier
+    alt_mod = Qt.KeyboardModifier.AltModifier if pyside6 else Qt.AltModifier
+    shift_mod = Qt.KeyboardModifier.ShiftModifier if pyside6 else Qt.ShiftModifier
+    meta_mod = Qt.KeyboardModifier.MetaModifier if pyside6 else Qt.MetaModifier
+
+    modifier_keys = frozenset((
+        _enum_int(Qt.Key.Key_Control if pyside6 else Qt.Key_Control),
+        _enum_int(Qt.Key.Key_Shift if pyside6 else Qt.Key_Shift),
+        _enum_int(Qt.Key.Key_Alt if pyside6 else Qt.Key_Alt),
+        _enum_int(Qt.Key.Key_AltGr if pyside6 else Qt.Key_AltGr),
+        _enum_int(Qt.Key.Key_Meta if pyside6 else Qt.Key_Meta),
+        _enum_int(Qt.Key.Key_Super_L if pyside6 else Qt.Key_Super_L),
+        _enum_int(Qt.Key.Key_Super_R if pyside6 else Qt.Key_Super_R),
+    ))
+
+    _QT_CACHE = {
         'pyside6': pyside6,
         'Qt': Qt,
         'QEvent': QEvent,
@@ -255,7 +281,20 @@ def _import_qt():
         'QTextEdit': QTextEdit,
         'QVBoxLayout': QVBoxLayout,
         'QWidget': QWidget,
+        'ctrl_bit': _enum_int(ctrl_mod),
+        'alt_bit': _enum_int(alt_mod),
+        'shift_bit': _enum_int(shift_mod),
+        'meta_bit': _enum_int(meta_mod),
+        'relevant_mods': _enum_int(ctrl_mod) | _enum_int(alt_mod) | _enum_int(shift_mod) | _enum_int(meta_mod),
+        'modifier_keys': modifier_keys,
+        'key_unknown': _enum_int(Qt.Key.Key_unknown if pyside6 else Qt.Key_unknown),
+        'key_tab': _enum_int(Qt.Key.Key_Tab if pyside6 else Qt.Key_Tab),
+        'key_backtab': _enum_int(Qt.Key.Key_Backtab if pyside6 else Qt.Key_Backtab),
+        'key_return': _enum_int(Qt.Key.Key_Return if pyside6 else Qt.Key_Return),
+        'key_enter': _enum_int(Qt.Key.Key_Enter if pyside6 else Qt.Key_Enter),
+        'portable_fmt': QKeySequence.SequenceFormat.PortableText if pyside6 else QKeySequence.PortableText,
     }
+    return _QT_CACHE
 
 
 def _is_qt_valid(obj) -> bool:
@@ -275,43 +314,22 @@ def _is_qt_valid(obj) -> bool:
 def _key_event_to_combo(ev, qt=None) -> str:
     if qt is None:
         qt = _import_qt()
-    Qt = qt['Qt']
-    QKeySequence = qt['QKeySequence']
-    key = ev.key()
-    modifier_keys = {
-        Qt.Key.Key_Control if qt['pyside6'] else Qt.Key_Control,
-        Qt.Key.Key_Shift if qt['pyside6'] else Qt.Key_Shift,
-        Qt.Key.Key_Alt if qt['pyside6'] else Qt.Key_Alt,
-        Qt.Key.Key_AltGr if qt['pyside6'] else Qt.AltGr,
-        Qt.Key.Key_Meta if qt['pyside6'] else Qt.Key_Meta,
-        Qt.Key.Key_Super_L if qt['pyside6'] else Qt.Key_Super_L,
-        Qt.Key.Key_Super_R if qt['pyside6'] else Qt.Key_Super_R,
-    }
-    if key in modifier_keys or key == 0:
-        return ''
-    key_unknown = Qt.Key.Key_unknown if qt['pyside6'] else Qt.Key_unknown
-    if key == key_unknown:
+    key_int = _enum_int(ev.key())
+    if key_int == 0 or key_int == qt['key_unknown'] or key_int in qt['modifier_keys']:
         return ''
 
-    mods = ev.modifiers()
-    ctrl_mod = Qt.KeyboardModifier.ControlModifier if qt['pyside6'] else Qt.ControlModifier
-    alt_mod = Qt.KeyboardModifier.AltModifier if qt['pyside6'] else Qt.AltModifier
-    shift_mod = Qt.KeyboardModifier.ShiftModifier if qt['pyside6'] else Qt.ShiftModifier
-    meta_mod = Qt.KeyboardModifier.MetaModifier if qt['pyside6'] else Qt.MetaModifier
-
+    mods_int = _enum_int(ev.modifiers())
     parts: List[str] = []
-    if mods & ctrl_mod:
+    if mods_int & qt['ctrl_bit']:
         parts.append('Ctrl')
-    if mods & alt_mod:
+    if mods_int & qt['alt_bit']:
         parts.append('Alt')
-    if mods & shift_mod:
+    if mods_int & qt['shift_bit']:
         parts.append('Shift')
-    if mods & meta_mod:
+    if mods_int & qt['meta_bit']:
         parts.append('Meta')
 
-    key_val = key.value if hasattr(key, 'value') else int(key)
-    portable = QKeySequence.SequenceFormat.PortableText if qt['pyside6'] else QKeySequence.PortableText
-    key_name = QKeySequence(key_val).toString(portable)
+    key_name = qt['QKeySequence'](key_int).toString(qt['portable_fmt'])
     if not key_name:
         return ''
     parts.append(key_name)
@@ -326,6 +344,79 @@ def _combo_allowed_in_text_input(combo: str) -> bool:
     return base.startswith('F') and base[1:].isdigit()
 
 
+def _parse_combo_to_qt_keys(combo: str, qt: dict) -> Tuple[int, List[int]]:
+    """Compile a canonical combo string into (mods_bitmask, [qt_key_ints]) for O(1) dispatch."""
+    if not combo:
+        return 0, []
+
+    if combo == '+':
+        parts = ['+']
+    elif combo.endswith('++'):
+        parts = [p for p in combo[:-2].split('+') if p] + ['+']
+    else:
+        parts = [p for p in combo.split('+') if p]
+
+    mods_int = 0
+    key_token = ''
+    mod_bits = {
+        'Ctrl': qt['ctrl_bit'],
+        'Alt': qt['alt_bit'],
+        'Shift': qt['shift_bit'],
+        'Meta': qt['meta_bit'],
+    }
+    for tok in parts:
+        bit = mod_bits.get(tok)
+        if bit is not None:
+            mods_int |= bit
+        else:
+            key_token = tok
+
+    if not key_token:
+        return 0, []
+
+    QKeySequence = qt['QKeySequence']
+    seq = QKeySequence(key_token)
+    if seq.count() != 1:
+        return mods_int, []
+
+    first = seq[0]
+    if hasattr(first, 'key'):
+        # PySide6 QKeyCombination
+        key_int = _enum_int(first.key())
+    else:
+        # PySide2 int (strip Qt modifier bits in top byte)
+        key_int = int(first) & ~0xFE000000
+
+    if not key_int or key_int == qt['key_unknown']:
+        return mods_int, []
+
+    keys = [key_int]
+    if key_int == qt['key_tab'] and (mods_int & qt['shift_bit']):
+        keys.append(qt['key_backtab'])
+    elif key_int == qt['key_return']:
+        keys.append(qt['key_enter'])
+    return mods_int, keys
+
+
+def _compile_qt_combo_map(
+    combo_to_action: Dict[str, str],
+    qt: dict,
+) -> Tuple[Dict[Tuple[int, int], Tuple[str, str, bool]], frozenset, Dict[str, Tuple[str, bool]]]:
+    fast_lookup: Dict[Tuple[int, int], Tuple[str, str, bool]] = {}
+    watched_keys = set()
+    unmapped: Dict[str, Tuple[str, bool]] = {}
+    for combo, action_id in combo_to_action.items():
+        allow_in_text = _combo_allowed_in_text_input(combo)
+        mods_int, keys = _parse_combo_to_qt_keys(combo, qt)
+        if keys:
+            for k in keys:
+                fast_lookup[(mods_int, k)] = (action_id, combo, allow_in_text)
+                watched_keys.add(k)
+        else:
+            unmapped[combo] = (action_id, allow_in_text)
+    return fast_lookup, frozenset(watched_keys), unmapped
+
+
 _MANAGER = None
 _STARTUP_RETRY_COUNT = 0
 _MAX_STARTUP_RETRIES = 20
@@ -337,11 +428,23 @@ class ShortcutManager:
     def __init__(self):
         self._bindings: Dict[str, str] = default_shortcuts()
         self._combo_to_action: Dict[str, str] = {}
-        self._suspended: bool = False
+        self._fast_lookup: Dict[Tuple[int, int], Tuple[str, str, bool]] = {}
+        self._watched_keys: frozenset = frozenset()
+        self._unmapped_combos: Dict[str, Tuple[str, bool]] = {}
+        self._suspend_count: int = 0
         self._filter = None
         self._app = None
+        self._qt = None
         self._pending = set()
         self._rebuild_map()
+
+    @property
+    def _suspended(self) -> bool:
+        return self._suspend_count > 0
+
+    @_suspended.setter
+    def _suspended(self, value: bool) -> None:
+        self._suspend_count = 1 if value else 0
 
     def _rebuild_map(self) -> None:
         self._combo_to_action = {
@@ -349,6 +452,14 @@ class ShortcutManager:
             for action in SHORTCUT_ACTIONS
             if (combo := normalize_combo(self._bindings.get(action.id, '')))
         }
+        if self._qt is not None:
+            self._fast_lookup, self._watched_keys, self._unmapped_combos = _compile_qt_combo_map(
+                self._combo_to_action, self._qt
+            )
+        else:
+            self._fast_lookup = {}
+            self._watched_keys = frozenset()
+            self._unmapped_combos = {}
 
     def _remove_filter(self) -> None:
         if self._app is not None and _is_qt_valid(self._filter):
@@ -368,6 +479,10 @@ class ShortcutManager:
 
     def _ensure_filter(self, app=None) -> bool:
         qt = _import_qt()
+        self._qt = qt
+        self._fast_lookup, self._watched_keys, self._unmapped_combos = _compile_qt_combo_map(
+            self._combo_to_action, qt
+        )
         target_app = app or qt['QApplication'].instance()
         if target_app is None:
             return False
@@ -380,6 +495,7 @@ class ShortcutManager:
         QTimer = qt['QTimer']
         _SC_OVR = QEvent.Type.ShortcutOverride if qt['pyside6'] else QEvent.ShortcutOverride
         _KEY_PRESS = QEvent.Type.KeyPress if qt['pyside6'] else QEvent.KeyPress
+        _RELEVANT_MODS = qt['relevant_mods']
         _INPUT_TYPES = (
             qt['QLineEdit'],
             qt['QTextEdit'],
@@ -391,17 +507,28 @@ class ShortcutManager:
 
         class _ShortcutEventFilter(QObject):
             def eventFilter(self, receiver, event):
-                if manager._suspended or not manager._combo_to_action:
-                    return False
                 etype = event.type()
-                if etype not in (_SC_OVR, _KEY_PRESS):
+                if etype != _KEY_PRESS and etype != _SC_OVR:
                     return False
-                combo = _key_event_to_combo(event, qt)
-                if not combo:
+                if manager._suspend_count > 0 or not manager._combo_to_action:
                     return False
-                action_id = manager._combo_to_action.get(combo)
-                if action_id is None:
+
+                key_int = _enum_int(event.key())
+                hit = None
+                if key_int in manager._watched_keys:
+                    mod_bits = _enum_int(event.modifiers()) & _RELEVANT_MODS
+                    hit = manager._fast_lookup.get((mod_bits, key_int))
+                elif manager._unmapped_combos:
+                    combo = _key_event_to_combo(event, qt)
+                    if combo:
+                        entry = manager._unmapped_combos.get(combo)
+                        if entry is not None:
+                            hit = (entry[0], combo, entry[1])
+
+                if hit is None:
                     return False
+
+                action_id, _combo, allow_in_text = hit
 
                 if target_app.activeModalWidget() is not None:
                     return False
@@ -409,7 +536,7 @@ class ShortcutManager:
                 if popup is not None and popup.objectName() != 'SoulQuickSearchPopup':
                     return False
 
-                if not _combo_allowed_in_text_input(combo):
+                if not allow_in_text:
                     w = target_app.focusWidget()
                     while w is not None:
                         if isinstance(w, _INPUT_TYPES):
@@ -441,6 +568,9 @@ class ShortcutManager:
 
     def clear(self) -> None:
         self._combo_to_action.clear()
+        self._fast_lookup.clear()
+        self._watched_keys = frozenset()
+        self._unmapped_combos.clear()
         self._remove_filter()
 
     def apply(self, bindings: Optional[dict], app=None) -> bool:
@@ -451,10 +581,11 @@ class ShortcutManager:
         return self._ensure_filter(app=app)
 
     def suspend(self) -> None:
-        self._suspended = True
+        self._suspend_count += 1
 
     def resume(self) -> None:
-        self._suspended = False
+        if self._suspend_count > 0:
+            self._suspend_count -= 1
 
 
 def get_shortcut_manager() -> ShortcutManager:
@@ -574,6 +705,8 @@ def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
                 self._start_recording()
 
         def _start_recording(self) -> None:
+            if self._recording:
+                return
             self._recording = True
             suspend_shortcuts()
             self._sync_visual()
@@ -617,6 +750,14 @@ def make_shortcuts_prefs_section(initial_bindings: Optional[dict], on_changed):
         def focusOutEvent(self, ev):
             self._stop_recording()
             super().focusOutEvent(ev)
+
+        def hideEvent(self, ev):
+            self._stop_recording()
+            super().hideEvent(ev)
+
+        def closeEvent(self, ev):
+            self._stop_recording()
+            super().closeEvent(ev)
 
     class ShortcutsPrefsSection(QWidget):
         bindings_changed = Signal(dict)
