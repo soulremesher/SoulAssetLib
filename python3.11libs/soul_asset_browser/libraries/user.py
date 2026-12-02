@@ -1634,7 +1634,7 @@ class UserLibraryProvider(LibraryProvider):
     """Scans a user-defined folder for textures, HDRIs, models, and PBR material sets."""
 
     supports_numbered_override = True
-    DETECTION_VERSION = 12  # PBR asset type for PolyHaven & grouped texture sets.
+    DETECTION_VERSION = 13  # OpenCL (.cl) asset detection.
 
     def __init__(self, name: str, root: str,
                  ignore_patterns: str = '', ignore_dir_patterns: str = '',

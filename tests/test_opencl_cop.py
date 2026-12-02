@@ -213,6 +213,7 @@ RAW_KERNEL_CL = """kernel void custom_blur(int stride, global float *dst)
 
 class OpenCLSupportTests(unittest.TestCase):
     def test_scan_and_external_drop_recognize_cl_files(self):
+        self.assertGreaterEqual(UserLibraryProvider.DETECTION_VERSION, 13)
         with tempfile.TemporaryDirectory() as tmp:
             cl_path = os.path.join(tmp, 'edge_glow.cl')
             with open(cl_path, 'w', encoding='utf-8') as fh:
