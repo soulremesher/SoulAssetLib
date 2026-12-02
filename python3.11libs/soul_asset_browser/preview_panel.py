@@ -795,7 +795,7 @@ class PreviewPanel(QWidget):
             self._refresh_settings_section_header()
             self._queue_rescale_thumbnail()
             return
-        if entry.asset_type in ('font', 'vector', 'ies', 'audio'):
+        if entry.asset_type in ('font', 'vector', 'ies', 'audio', 'opencl'):
             self._sbsar_wrap.setVisible(False)
             self._refresh_usd_section(entry)
             self.refresh_sync_state(entry)

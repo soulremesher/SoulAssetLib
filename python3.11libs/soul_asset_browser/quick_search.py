@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import heapq
 import json
 import os
+import queue
 import re
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -19,6 +21,7 @@ TYPE_PREFIXES = {
     't': frozenset(('texture', 'atlas')),
     'n': frozenset(('node_tree',)),
     'a': frozenset(('audio',)),
+    'c': frozenset(('opencl',)),
     'f': None,  # favorites filter
 }
 
@@ -35,8 +38,10 @@ _COLD_CACHE_SIG = None
 _COLD_CACHE_DATA = None
 _ICON_CACHE: 'OrderedDict[str, object]' = OrderedDict()
 _MAX_ICON_CACHE = 512
-_ICON_BATCH_SIZE = 6
-_SEARCH_DEBOUNCE_MS = 25
+_MISSING_ICON_CACHE: 'OrderedDict[str, None]' = OrderedDict()
+_MAX_MISSING_ICON_CACHE = 1024
+_ICON_EXECUTOR: Optional[ThreadPoolExecutor] = None
+_SEARCH_DEBOUNCE_MS = 30
 
 
 def clear_search_caches() -> None:
@@ -47,6 +52,14 @@ def clear_search_caches() -> None:
     _COLD_CACHE_SIG = None
     _COLD_CACHE_DATA = None
     _ICON_CACHE.clear()
+    _MISSING_ICON_CACHE.clear()
+
+
+def _get_icon_executor() -> ThreadPoolExecutor:
+    global _ICON_EXECUTOR
+    if _ICON_EXECUTOR is None:
+        _ICON_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix='soul-qs-thumb')
+    return _ICON_EXECUTOR
 
 
 def record_recent_entry(entry) -> None:
@@ -65,7 +78,7 @@ def recent_keys() -> Tuple[Tuple[str, str, str], ...]:
 
 
 def parse_query(raw: str) -> Tuple[Optional[str], List[str]]:
-    """Parse optional leading type prefix ('m:', 'g:', 'h:', 't:', 'n:', 'a:', 'f:') and tokens."""
+    """Parse optional leading type prefix ('m:', 'g:', 'h:', 't:', 'n:', 'a:', 'c:', 'f:') and tokens."""
     if not raw:
         return None, []
     parts = raw.strip().split()
@@ -142,10 +155,11 @@ class _IndexedEntry:
     name_words: Tuple[str, ...]
     tags: Tuple[str, ...]
     tags_set: frozenset
+    tags_blob: str
     folder: str
     lib_name: str
     fav_key: Tuple[str, str, str]
-    subtitle: str
+    haystack: str
 
 
 class SearchIndex:
@@ -157,7 +171,6 @@ class SearchIndex:
         tag_lookup: Optional[Dict[str, Iterable[str]]] = None,
     ):
         items: List[_IndexedEntry] = []
-        subtitles: Dict[int, str] = {}
         for entry in entries or ():
             atype = (getattr(entry, 'asset_type', '') or '').casefold()
             if atype == 'folder':
@@ -165,12 +178,12 @@ class SearchIndex:
             name = (getattr(entry, 'name', '') or '').casefold()
             name_words = tuple(w for w in _TOKEN_SPLIT_RE.split(name) if w)
             tags = _entry_tags(entry, tag_lookup)
+            tags_blob = '\x00'.join(tags)
             folder = (getattr(entry, 'folder_path', '') or '').replace('\\', '/').casefold()
             lib_obj = getattr(entry, 'library', None)
             lib_name = (getattr(lib_obj, 'name', '') or '').casefold()
             fav_key = favorite_entry_key(entry)
-            subtitle = _entry_subtitle(entry)
-            subtitles[id(entry)] = subtitle
+            haystack = f'{name}\x00{tags_blob}\x00{folder}\x00{lib_name}\x00{atype}'
             items.append(_IndexedEntry(
                 entry=entry,
                 asset_type=atype,
@@ -178,22 +191,96 @@ class SearchIndex:
                 name_words=name_words,
                 tags=tags,
                 tags_set=frozenset(tags),
+                tags_blob=tags_blob,
                 folder=folder,
                 lib_name=lib_name,
                 fav_key=fav_key,
-                subtitle=subtitle,
+                haystack=haystack,
             ))
+        items.sort(key=lambda item: (item.name, item.lib_name))
         self.items: Tuple[_IndexedEntry, ...] = tuple(items)
-        self._subtitles = subtitles
+        self._subtitles: Dict[int, str] = {}
+        by_fav_key: Dict[Tuple[str, str, str], List[_IndexedEntry]] = {}
+        for item in self.items:
+            by_fav_key.setdefault(item.fav_key, []).append(item)
+        self._by_fav_key = by_fav_key
+        self._last_query_state: Optional[Tuple[Optional[str], Tuple[str, ...], Tuple[_IndexedEntry, ...]]] = None
 
     def __len__(self) -> int:
         return len(self.items)
 
     def subtitle_for(self, entry) -> str:
-        cached = self._subtitles.get(id(entry))
-        if cached is not None:
-            return cached
-        return _entry_subtitle(entry)
+        eid = id(entry)
+        cached = self._subtitles.get(eid)
+        if cached is None:
+            cached = _entry_subtitle(entry)
+            self._subtitles[eid] = cached
+        return cached
+
+    def _empty_query_search(
+        self,
+        *,
+        fav_only: bool,
+        allowed_types,
+        favs,
+        recent_list: Sequence[Tuple[str, str, str]],
+        recent_map: Dict[Tuple[str, str, str], int],
+        limit: int,
+    ) -> List:
+        pool: List[_IndexedEntry] = []
+        seen_ids = set()
+
+        def _accepts(item: _IndexedEntry) -> bool:
+            if fav_only:
+                return item.fav_key in favs
+            if allowed_types is not None and item.asset_type not in allowed_types:
+                return False
+            return True
+
+        for rk in recent_list:
+            for item in self._by_fav_key.get(rk, ()):
+                iid = id(item)
+                if iid not in seen_ids and _accepts(item):
+                    seen_ids.add(iid)
+                    pool.append(item)
+
+        if favs:
+            for fk in favs:
+                for item in self._by_fav_key.get(fk, ()):
+                    iid = id(item)
+                    if iid not in seen_ids and _accepts(item):
+                        seen_ids.add(iid)
+                        pool.append(item)
+
+        if not fav_only:
+            extra_needed = limit
+            for item in self.items:
+                iid = id(item)
+                if iid in seen_ids or not _accepts(item):
+                    continue
+                seen_ids.add(iid)
+                pool.append(item)
+                extra_needed -= 1
+                if extra_needed <= 0:
+                    break
+
+        scored = []
+        for idx, item in enumerate(pool):
+            total = 10.0
+            if favs and item.fav_key in favs:
+                total += 8.0
+            if recent_map:
+                rr = recent_map.get(item.fav_key)
+                if rr is not None:
+                    total += max(1.0, 25.0 - float(rr))
+            scored.append((-total, item.name, item.lib_name, idx, item.entry))
+
+        if len(scored) <= limit:
+            scored.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
+            top = scored
+        else:
+            top = heapq.nsmallest(limit, scored, key=lambda row: (row[0], row[1], row[2], row[3]))
+        return [row[4] for row in top]
 
     def search(
         self,
@@ -214,52 +301,85 @@ class SearchIndex:
         allowed_types = TYPE_PREFIXES.get(prefix) if prefix else None
         fav_only = prefix == 'f'
 
+        if not tokens:
+            self._last_query_state = None
+            return self._empty_query_search(
+                fav_only=fav_only,
+                allowed_types=allowed_types,
+                favs=favs,
+                recent_list=recent_list,
+                recent_map=recent_map,
+                limit=limit,
+            )
+
+        candidates: Tuple[_IndexedEntry, ...] = self.items
+        last_state = self._last_query_state
+        if last_state is not None:
+            prev_prefix, prev_tokens, prev_items = last_state
+            if (
+                prev_prefix == prefix
+                and prev_tokens
+                and len(tokens) >= len(prev_tokens)
+                and not (fav_only and len(prev_items) == 0)
+            ):
+                if all(any(pt in t for t in tokens) for pt in prev_tokens):
+                    candidates = prev_items
+
         scored = []
-        for idx, item in enumerate(self.items):
+        matched_items: List[_IndexedEntry] = []
+        for idx, item in enumerate(candidates):
             if fav_only:
                 if item.fav_key not in favs:
                     continue
             elif allowed_types is not None and item.asset_type not in allowed_types:
                 continue
 
-            if not tokens:
-                total = 10.0
-            else:
-                total = 0.0
-                name = item.name
-                name_words = item.name_words
-                tags = item.tags
-                tags_set = item.tags_set
-                folder = item.folder
-                lib_name = item.lib_name
-                atype = item.asset_type
-                matched = True
-                for tok in tokens:
-                    if name == tok:
-                        best = 120.0
-                    elif name.startswith(tok):
-                        best = 90.0
-                    elif any(w.startswith(tok) for w in name_words):
-                        best = 70.0
-                    elif tok in name:
-                        best = 50.0
-                    elif tok in tags_set:
-                        best = 55.0
-                    elif any(tok in t for t in tags):
-                        best = 35.0
-                    elif tok in folder:
-                        best = 20.0
-                    elif tok in lib_name:
-                        best = 15.0
-                    elif tok in atype:
-                        best = 12.0
-                    else:
-                        matched = False
-                        break
-                    total += best
-                if not matched:
-                    continue
+            haystack = item.haystack
+            matched = True
+            for tok in tokens:
+                if tok not in haystack:
+                    matched = False
+                    break
+            if not matched:
+                continue
 
+            total = 0.0
+            name = item.name
+            name_words = item.name_words
+            tags_set = item.tags_set
+            tags_blob = item.tags_blob
+            folder = item.folder
+            lib_name = item.lib_name
+            atype = item.asset_type
+            for tok in tokens:
+                if name == tok:
+                    best = 120.0
+                elif name.startswith(tok):
+                    best = 90.0
+                elif tok in name:
+                    best = 50.0
+                    for w in name_words:
+                        if w.startswith(tok):
+                            best = 70.0
+                            break
+                elif tok in tags_set:
+                    best = 55.0
+                elif tok in tags_blob:
+                    best = 35.0
+                elif tok in folder:
+                    best = 20.0
+                elif tok in lib_name:
+                    best = 15.0
+                elif tok in atype:
+                    best = 12.0
+                else:
+                    matched = False
+                    break
+                total += best
+            if not matched:
+                continue
+
+            matched_items.append(item)
             if favs and item.fav_key in favs:
                 total += 8.0
             if recent_map:
@@ -268,6 +388,11 @@ class SearchIndex:
                     total += max(1.0, 25.0 - float(rr))
 
             scored.append((-total, item.name, item.lib_name, idx, item.entry))
+
+        if not fav_only:
+            self._last_query_state = (prefix, tuple(tokens), tuple(matched_items))
+        else:
+            self._last_query_state = None
 
         if len(scored) <= limit:
             scored.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
@@ -687,6 +812,38 @@ def _get_icon_cache(key: str):
     return icon
 
 
+def _put_missing_icon_cache(key: str) -> None:
+    _MISSING_ICON_CACHE[key] = None
+    _MISSING_ICON_CACHE.move_to_end(key)
+    while len(_MISSING_ICON_CACHE) > _MAX_MISSING_ICON_CACHE:
+        _MISSING_ICON_CACHE.popitem(last=False)
+
+
+def _is_missing_icon_cached(key: str) -> bool:
+    if key in _MISSING_ICON_CACHE:
+        _MISSING_ICON_CACHE.move_to_end(key)
+        return True
+    return False
+
+
+def _decode_scaled_qimage(preview_path: str, cache_root: str, decode_px: int, keep_ar, qimage_reader_cls):
+    """Decode *preview_path* (or its cached thumbnail) into a scaled QImage off the GUI thread."""
+    from .thumbnail_cache import cached_thumb_if_valid
+
+    cached = cached_thumb_if_valid(preview_path, cache_root)
+    path = cached or (preview_path if os.path.isfile(preview_path) else '')
+    if not path:
+        return None
+    reader = qimage_reader_cls(path)
+    orig = reader.size()
+    if orig.isValid() and (orig.width() > decode_px or orig.height() > decode_px):
+        reader.setScaledSize(orig.scaled(decode_px, decode_px, keep_ar))
+    img = reader.read()
+    if img.isNull():
+        return None
+    return img
+
+
 def show_quick_search() -> None:
     """Toggle/open the Quick-Search Assets popup near the cursor."""
     global _ACTIVE_DIALOG
@@ -712,7 +869,6 @@ def show_quick_search() -> None:
         return
 
     from .theme import theme
-    from .thumbnail_cache import cached_thumb_if_valid
 
     entries, panel_content, favorites, tag_lookup = collect_available_entries()
     search_index = get_search_index(entries, tag_lookup=tag_lookup)
@@ -746,31 +902,14 @@ def show_quick_search() -> None:
             pass
         return None
 
-    def _decode_scaled_icon(preview_path: str) -> Optional[QIcon]:
-        cached = cached_thumb_if_valid(preview_path, cache_root)
-        path = cached or (preview_path if os.path.isfile(preview_path) else '')
-        if not path:
-            return None
-        reader = QImageReader(path)
-        orig = reader.size()
-        if orig.isValid() and (orig.width() > _ICON_DECODE_PX or orig.height() > _ICON_DECODE_PX):
-            reader.setScaledSize(orig.scaled(_ICON_DECODE_PX, _ICON_DECODE_PX, _KEEP_AR))
-        img = reader.read()
-        if img.isNull():
-            pm = QPixmap(path)
-            if pm.isNull():
-                return None
-            return QIcon(pm)
-        return QIcon(QPixmap.fromImage(img))
-
     class QuickSearchDialog(QDialog):
         def __init__(self, parent=None):
             super().__init__(parent)
             self._committed = False
             self._populate_gen = 0
-            self._pending_icons: List[Tuple[int, str]] = []
-            self._missing_thumbs = set()
             self._pending_query: Optional[str] = None
+            self._icon_queue: queue.SimpleQueue = queue.SimpleQueue()
+            self._inflight_icons = 0
 
             self.setWindowFlags(_POPUP | _FRAMELESS)
             self.setObjectName('SoulQuickSearchPopup')
@@ -816,6 +955,10 @@ def show_quick_search() -> None:
             self._search_timer.setInterval(_SEARCH_DEBOUNCE_MS)
             self._search_timer.timeout.connect(self._flush_pending_query)
 
+            self._icon_drain_timer = QTimer(self)
+            self._icon_drain_timer.setInterval(16)
+            self._icon_drain_timer.timeout.connect(self._drain_icon_queue)
+
             root = QVBoxLayout(self)
             root.setContentsMargins(10, 10, 10, 8)
             root.setSpacing(8)
@@ -827,7 +970,7 @@ def show_quick_search() -> None:
             self._input = QLineEdit(self)
             self._input.setObjectName('QuickSearchInput')
             self._input.setPlaceholderText(
-                'Search assets…  (m: mat  g: geo  h: hdri  t: tex  f: fav)'
+                'Search assets…  (m: mat  g: geo  h: hdri  t: tex  c: ocl  f: fav)'
             )
             self._input.installEventFilter(self)
             self._input.textChanged.connect(self._on_text_changed)
@@ -878,10 +1021,29 @@ def show_quick_search() -> None:
                 self._pending_query = None
                 self._populate(q)
 
+        def _submit_icon_job(self, gen: int, row_idx: int, pp: str) -> None:
+            q = self._icon_queue
+
+            def _job():
+                img = None
+                try:
+                    img = _decode_scaled_qimage(pp, cache_root, _ICON_DECODE_PX, _KEEP_AR, QImageReader)
+                except Exception:
+                    img = None
+                q.put((gen, row_idx, pp, img))
+
+            self._inflight_icons += 1
+            _get_icon_executor().submit(_job)
+
         def _populate(self, query: str) -> None:
             self._populate_gen += 1
             gen = self._populate_gen
-            self._pending_icons = []
+            self._inflight_icons = 0
+            while True:
+                try:
+                    self._icon_queue.get_nowait()
+                except queue.Empty:
+                    break
 
             matches = search_index.search(
                 query,
@@ -893,6 +1055,7 @@ def show_quick_search() -> None:
             else:
                 self._count_lbl.setText(f'{len(matches)} shown')
 
+            pending: List[Tuple[int, str]] = []
             self._list.setUpdatesEnabled(False)
             try:
                 self._list.clear()
@@ -901,8 +1064,8 @@ def show_quick_search() -> None:
                     icon = _get_icon_cache(pp) if pp else None
                     if icon is None:
                         icon = _EMPTY_ICON
-                        if pp and pp not in self._missing_thumbs:
-                            self._pending_icons.append((row_idx, pp))
+                        if pp and not _is_missing_icon_cached(pp):
+                            pending.append((row_idx, pp))
                     item = QListWidgetItem(
                         icon,
                         f'{entry.name}\n{search_index.subtitle_for(entry)}',
@@ -917,31 +1080,44 @@ def show_quick_search() -> None:
             finally:
                 self._list.setUpdatesEnabled(True)
 
-            if self._pending_icons:
-                QTimer.singleShot(0, lambda g=gen: self._load_icon_batch(g))
+            if pending:
+                for row_idx, pp in pending:
+                    self._submit_icon_job(gen, row_idx, pp)
+                if not self._icon_drain_timer.isActive():
+                    self._icon_drain_timer.start()
+            elif self._icon_drain_timer.isActive():
+                self._icon_drain_timer.stop()
 
-        def _load_icon_batch(self, gen: int) -> None:
-            if gen != self._populate_gen or not self.isVisible():
+        def _drain_icon_queue(self) -> None:
+            if not self.isVisible():
+                self._icon_drain_timer.stop()
                 return
-            batch = self._pending_icons[:_ICON_BATCH_SIZE]
-            del self._pending_icons[:_ICON_BATCH_SIZE]
-            for row_idx, pp in batch:
+            applied = 0
+            while applied < 12:
+                try:
+                    gen, row_idx, pp, img = self._icon_queue.get_nowait()
+                except queue.Empty:
+                    break
                 if gen != self._populate_gen:
-                    return
-                item = self._list.item(row_idx)
-                if item is None:
+                    continue
+                self._inflight_icons = max(0, self._inflight_icons - 1)
+                if img is None:
+                    _put_missing_icon_cache(pp)
                     continue
                 icon = _get_icon_cache(pp)
                 if icon is None:
-                    icon = _decode_scaled_icon(pp)
-                    if icon is not None:
-                        _put_icon_cache(pp, icon)
-                    else:
-                        self._missing_thumbs.add(pp)
+                    pm = QPixmap.fromImage(img)
+                    if pm.isNull():
+                        _put_missing_icon_cache(pp)
                         continue
-                item.setIcon(icon)
-            if self._pending_icons and gen == self._populate_gen and self.isVisible():
-                QTimer.singleShot(0, lambda g=gen: self._load_icon_batch(g))
+                    icon = QIcon(pm)
+                    _put_icon_cache(pp, icon)
+                item = self._list.item(row_idx)
+                if item is not None:
+                    item.setIcon(icon)
+                applied += 1
+            if self._inflight_icons <= 0 and self._icon_queue.empty():
+                self._icon_drain_timer.stop()
 
         def _selected_entry(self):
             self._flush_pending_query()
@@ -990,7 +1166,14 @@ def show_quick_search() -> None:
         def _teardown(self) -> None:
             global _ACTIVE_DIALOG
             self._populate_gen += 1
-            self._pending_icons.clear()
+            self._inflight_icons = 0
+            while True:
+                try:
+                    self._icon_queue.get_nowait()
+                except queue.Empty:
+                    break
+            if self._icon_drain_timer.isActive():
+                self._icon_drain_timer.stop()
             if self._search_timer.isActive():
                 self._search_timer.stop()
             if _ACTIVE_DIALOG is self:

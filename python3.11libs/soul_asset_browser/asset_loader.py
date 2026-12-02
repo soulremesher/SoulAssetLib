@@ -2650,6 +2650,451 @@ def _ensure_cop_default_aov(node, aov_name: str = 'C', channel: str = '',
     _configure_cop_file_node(node, channel=channel, file_path=file_path, default_aov=aov_name)
 
 
+_OCL_RAW_KERNEL_RE = re.compile(
+    r'\b(?:__)?kernel\s+void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\('
+)
+_OCL_BIND_LINE_RE = re.compile(r'^\s*#bind\b', re.MULTILINE)
+_OCL_RUNOVER_LINE_RE = re.compile(r'^\s*#runover\s+(\S+)', re.MULTILINE)
+_OCL_VAL_BRACE_RE = re.compile(r'val=\{([^}]*)\}')
+
+
+def _read_opencl_source(cl_path: str) -> str:
+    """Read an OpenCL ``.cl`` source file with UTF-8/BOM and Latin-1 fallback."""
+    if not cl_path:
+        return ''
+    for enc in ('utf-8-sig', 'utf-8', 'latin-1'):
+        try:
+            with open(cl_path, 'r', encoding=enc) as fh:
+                return fh.read()
+        except UnicodeDecodeError:
+            continue
+        except OSError:
+            return ''
+    return ''
+
+
+def _extract_raw_kernel_name(code: str) -> str:
+    """Return kernel function name when *code* uses raw ``kernel void name(...)`` without ``@KERNEL``."""
+    if not code or '@KERNEL' in code:
+        return ''
+    m = _OCL_RAW_KERNEL_RE.search(code)
+    return m.group(1) if m else ''
+
+
+def _parse_ocl_val_tokens(raw_val: str, count: int) -> tuple:
+    parts = [p.strip() for p in raw_val.replace(',', ' ').split() if p.strip()]
+    nums = []
+    for p in parts:
+        try:
+            nums.append(float(p))
+        except ValueError:
+            nums.append(0.0)
+    if not nums:
+        nums = [0.0]
+    if len(nums) == 1 and count > 1:
+        nums = [nums[0]] * count
+    while len(nums) < count:
+        nums.append(0.0)
+    return tuple(nums[:count])
+
+
+def _parse_opencl_directives(code: str) -> Tuple[str, list]:
+    """Pure-Python fallback parser for ``#runover`` and ``#bind`` directives in OpenCL code."""
+    runover = ''
+    m_ro = _OCL_RUNOVER_LINE_RE.search(code or '')
+    if m_ro:
+        runover = m_ro.group(1).strip().lower()
+
+    bindings = []
+    for raw_line in (code or '').splitlines():
+        line = raw_line.strip()
+        if not line.startswith('#bind'):
+            continue
+        # Strip inline // comments while preserving val={...}
+        cmt_idx = line.find('//')
+        if cmt_idx >= 0:
+            line = line[:cmt_idx].strip()
+        # Normalize braced vector val={a, b, c} into a single token before splitting
+        braced_vals = []
+
+        def _stash_val(match):
+            braced_vals.append(match.group(1))
+            return f'val=__BRACED_{len(braced_vals) - 1}__'
+
+        norm = _OCL_VAL_BRACE_RE.sub(_stash_val, line)
+        tokens = norm.split()
+        if len(tokens) < 3:
+            continue
+
+        raw_kind = tokens[1].lower()
+        raw_name = tokens[2]
+        flags = tokens[3:]
+
+        writeable = ('&' in raw_name)
+        optional = ('?' in raw_name)
+        readable = ('!' not in raw_name)
+        name = raw_name.strip('&?!')
+        if not name:
+            continue
+
+        btype = 'float'
+        layertype = 'floatn'
+        layerborder = 'input'
+        ramptype = 'vector'
+        attribclass = 'point'
+        attribtype = 'float'
+        attribsize = 1
+        vdbtype = 'any'
+        portname = ''
+        attr_or_vol_name = name
+        defval = True
+        uipromote = (raw_kind != 'layer')
+        intval = 0
+        fval = 0.0
+        v2val = (0.0, 0.0)
+        v3val = (0.0, 0.0, 0.0)
+        v4val = (0.0, 0.0, 0.0, 0.0)
+        raw_val_str = None
+
+        if raw_kind == 'layer':
+            btype = 'layer'
+        elif raw_kind == 'parm':
+            btype = 'float'
+        elif raw_kind == 'ramp':
+            btype = 'ramp'
+        elif raw_kind == 'volume':
+            btype = 'volume'
+        elif raw_kind == 'vdb':
+            btype = 'vdb'
+        elif raw_kind == 'context':
+            btype = 'context'
+        elif raw_kind in ('point', 'prim', 'primitive', 'detail', 'global', 'vertex', 'attrib'):
+            btype = 'attribute'
+            attribclass = 'detail' if raw_kind == 'global' else ('prim' if raw_kind == 'primitive' else raw_kind)
+        elif raw_kind == 'geo':
+            btype = 'geo'
+        else:
+            btype = raw_kind
+
+        for tok in flags:
+            tl = tok.lower()
+            if tl == 'read':
+                readable = True
+            elif tl == 'noread':
+                readable = False
+            elif tl == 'write':
+                writeable = True
+            elif tl == 'nowrite':
+                writeable = False
+            elif tl in ('opt', 'optional'):
+                optional = True
+            elif tl in ('noopt', 'nooptional'):
+                optional = False
+            elif tl == 'def':
+                defval = True
+            elif tl == 'nodef':
+                defval = False
+            elif tl == 'uipromote':
+                uipromote = True
+            elif tl == 'nouipromote':
+                uipromote = False
+            elif tl.startswith('port='):
+                portname = tok.split('=', 1)[1]
+            elif tl.startswith('portname='):
+                portname = tok.split('=', 1)[1]
+            elif tl.startswith('name='):
+                attr_or_vol_name = tok.split('=', 1)[1]
+            elif tl.startswith('border='):
+                layerborder = tok.split('=', 1)[1].lower()
+            elif tl.startswith('val='):
+                raw_val_str = tok.split('=', 1)[1]
+                if raw_val_str.startswith('__BRACED_') and raw_val_str.endswith('__'):
+                    idx = int(raw_val_str[len('__BRACED_'):-2])
+                    raw_val_str = braced_vals[idx]
+            elif tl in ('int', 'exint', 'int?', 'int[]'):
+                if btype == 'float':
+                    btype = 'int'
+                elif btype == 'layer':
+                    layertype = 'int'
+                elif btype == 'vdb':
+                    vdbtype = 'int'
+                elif btype == 'attribute':
+                    attribtype = 'intarray' if tl.endswith('[]') else 'int'
+                    attribsize = 0 if tl.endswith('?') else 1
+            elif tl in ('float', 'fpreal', 'half', 'double', 'float?', 'float[]'):
+                if btype == 'ramp':
+                    ramptype = 'float'
+                elif btype == 'layer':
+                    layertype = 'floatn' if tl == 'float?' else 'float'
+                elif btype == 'vdb':
+                    vdbtype = 'floatn' if tl == 'float?' else 'float'
+                elif btype == 'attribute':
+                    attribtype = 'floatarray' if tl.endswith('[]') else 'float'
+                    attribsize = 0 if tl == 'float?' else 1
+                elif btype == 'float':
+                    btype = 'float'
+            elif tl in ('float2', 'fpreal2', 'int2'):
+                if btype == 'layer':
+                    layertype = 'float2'
+                elif btype == 'attribute':
+                    attribtype = 'int' if tl.startswith('int') else 'float'
+                    attribsize = 2
+                else:
+                    btype = 'float2'
+            elif tl in ('float3', 'fpreal3', 'int3'):
+                if btype == 'ramp':
+                    ramptype = 'vector'
+                elif btype == 'layer':
+                    layertype = 'float3'
+                elif btype == 'vdb':
+                    vdbtype = 'vector'
+                elif btype == 'attribute':
+                    attribtype = 'int' if tl.startswith('int') else 'float'
+                    attribsize = 3
+                else:
+                    btype = 'float3'
+            elif tl in ('float4', 'fpreal4', 'int4'):
+                if btype == 'layer':
+                    layertype = 'float4'
+                elif btype == 'attribute':
+                    attribtype = 'int' if tl.startswith('int') else 'float'
+                    attribsize = 4
+                else:
+                    btype = 'float4'
+
+        if raw_val_str is not None:
+            if btype == 'int':
+                try:
+                    intval = int(float(raw_val_str))
+                except ValueError:
+                    intval = 0
+            elif btype == 'float':
+                try:
+                    fval = float(raw_val_str)
+                except ValueError:
+                    fval = 0.0
+            elif btype == 'float2':
+                v2val = _parse_ocl_val_tokens(raw_val_str, 2)
+            elif btype == 'float3':
+                v3val = _parse_ocl_val_tokens(raw_val_str, 3)
+            elif btype == 'float4':
+                v4val = _parse_ocl_val_tokens(raw_val_str, 4)
+
+        bindings.append({
+            'name': name,
+            'type': btype,
+            'layertype': layertype,
+            'layerborder': layerborder,
+            'ramptype': ramptype,
+            'attribclass': attribclass,
+            'attribtype': attribtype,
+            'attribsize': attribsize,
+            'vdbtype': vdbtype,
+            'portname': portname,
+            'attribute': attr_or_vol_name,
+            'volume': attr_or_vol_name,
+            'readable': readable,
+            'writeable': writeable,
+            'optional': optional,
+            'defval': defval,
+            'uipromote': uipromote,
+            'intval': intval,
+            'fval': fval,
+            'v2val': v2val,
+            'v3val': v3val,
+            'v4val': v4val,
+        })
+
+    return runover, bindings
+
+
+def _configure_cop_opencl_fallback(node, code: str) -> None:
+    """Fallback OpenCL COP configuration when ``vexpressionmenu`` is unavailable."""
+    import hou
+
+    runover, bindings = _parse_opencl_directives(code)
+    if runover:
+        ro_parm = node.parm('options_runover') or node.parm('runover')
+        if ro_parm is not None:
+            with contextlib.suppress(Exception):
+                ro_parm.set(runover)
+
+    inputs_parm = node.parm('inputs')
+    outputs_parm = node.parm('outputs')
+    bind_parm = node.parm('bindings')
+
+    spare_specs = []
+    channellinks = []
+    has_output_layer = False
+
+    def _set_parm(pname: str, value) -> None:
+        p = node.parm(pname) or node.parmTuple(pname)
+        if p is not None:
+            with contextlib.suppress(Exception):
+                p.set(value)
+
+    for b in bindings:
+        btype = b['type']
+        is_layer = (btype == 'layer')
+        is_geo = btype in ('attribute', 'volume', 'vdb', 'geo')
+        is_parm_type = btype in ('int', 'float', 'float2', 'float3', 'float4', 'ramp')
+        needs_parm = (is_parm_type and b['uipromote']) or (
+            (is_layer or is_geo) and b['readable'] and b['optional'] and b['defval'] and b['uipromote']
+        )
+
+        if needs_parm and bind_parm is not None:
+            idx = int(bind_parm.eval()) + 1
+            bind_parm.set(idx)
+            prefix = f'bindings{idx}'
+            _set_parm(f'{prefix}_name', b['name'])
+            _set_parm(f'{prefix}_type', btype)
+            _set_parm(f'{prefix}_readable', b['readable'])
+            _set_parm(f'{prefix}_writeable', b['writeable'])
+            _set_parm(f'{prefix}_optional', b['optional'])
+            _set_parm(f'{prefix}_defval', b['defval'])
+            if is_layer:
+                _set_parm(f'{prefix}_layertype', b['layertype'])
+                _set_parm(f'{prefix}_layerborder', b['layerborder'])
+            elif btype == 'ramp':
+                _set_parm(f'{prefix}_ramptype', b['ramptype'])
+
+            internal = b['name']
+            if node.parm(internal) is not None or node.parmTuple(internal) is not None:
+                internal = f"{b['name']}_val"
+            label = b['name'].replace('_', ' ').title()
+            if btype == 'int':
+                spare_specs.append(('int', internal, label, 1, (b['intval'],)))
+                channellinks.append((internal, f'{prefix}_intval', b['intval']))
+            elif btype == 'float':
+                spare_specs.append(('float', internal, label, 1, (b['fval'],)))
+                channellinks.append((internal, f'{prefix}_fval', b['fval']))
+            elif btype == 'float2':
+                spare_specs.append(('float', internal, label, 2, b['v2val']))
+                channellinks.append((internal, f'{prefix}_v2val', b['v2val']))
+            elif btype == 'float3':
+                spare_specs.append(('float', internal, label, 3, b['v3val']))
+                channellinks.append((internal, f'{prefix}_v3val', b['v3val']))
+            elif btype == 'float4':
+                spare_specs.append(('float', internal, label, 4, b['v4val']))
+                channellinks.append((internal, f'{prefix}_v4val', b['v4val']))
+            elif btype == 'ramp':
+                spare_specs.append(('ramp', internal, label, b['ramptype'], None))
+
+        if inputs_parm is not None and (b['readable'] or (not b['readable'] and not b['writeable'])) and (is_layer or is_geo):
+            port = b['portname'] or b['name']
+            cur_in = int(inputs_parm.eval())
+            existing = {
+                (node.parm(f'input{i}_name').evalAsString() if node.parm(f'input{i}_name') is not None else '')
+                for i in range(1, cur_in + 1)
+            }
+            if port not in existing:
+                idx = cur_in + 1
+                inputs_parm.set(idx)
+                _set_parm(f'input{idx}_name', port)
+                in_type = 'geo' if is_geo else ('metadata' if (not b['readable'] and not b['writeable']) else b['layertype'])
+                _set_parm(f'input{idx}_type', in_type)
+                _set_parm(f'input{idx}_optional', b['optional'])
+
+        if outputs_parm is not None and b['writeable'] and (is_layer or is_geo):
+            port = b['portname'] or b['name']
+            has_output_layer = has_output_layer or is_layer
+            cur_out = int(outputs_parm.eval())
+            existing = {
+                (node.parm(f'output{i}_name').evalAsString() if node.parm(f'output{i}_name') is not None else '')
+                for i in range(1, cur_out + 1)
+            }
+            if port not in existing:
+                idx = cur_out + 1
+                outputs_parm.set(idx)
+                _set_parm(f'output{idx}_name', port)
+                _set_parm(f'output{idx}_type', 'geo' if is_geo else b['layertype'])
+
+    if inputs_parm is not None and outputs_parm is not None:
+        if int(inputs_parm.eval()) == 0 and int(outputs_parm.eval()) > 0 and has_output_layer:
+            inputs_parm.set(1)
+            _set_parm('input1_name', '')
+            _set_parm('input1_optional', True)
+
+    if spare_specs and hasattr(node, 'parmTemplateGroup') and hasattr(node, 'setParmTemplateGroup'):
+        with contextlib.suppress(Exception):
+            ptg = node.parmTemplateGroup()
+            for kind, name, label, size_or_type, defval in spare_specs:
+                if ptg.find(name) is not None:
+                    continue
+                if kind == 'int' and hasattr(hou, 'IntParmTemplate'):
+                    ptg.append(hou.IntParmTemplate(name, label, size_or_type, default_value=defval))
+                elif kind == 'float' and hasattr(hou, 'FloatParmTemplate'):
+                    ptg.append(hou.FloatParmTemplate(name, label, size_or_type, default_value=defval))
+                elif kind == 'ramp' and hasattr(hou, 'RampParmTemplate'):
+                    rtype = getattr(getattr(hou, 'rampParmType', None), 'Float' if size_or_type == 'float' else 'Color', None)
+                    if rtype is not None:
+                        ptg.append(hou.RampParmTemplate(name, label, rtype))
+            node.setParmTemplateGroup(ptg)
+
+    for internal, srcname, val in channellinks:
+        sp = node.parm(internal) or node.parmTuple(internal)
+        src = node.parm(srcname) or node.parmTuple(srcname)
+        if sp is not None:
+            with contextlib.suppress(Exception):
+                sp.set(val)
+        if src is not None and sp is not None:
+            with contextlib.suppress(Exception):
+                src.set(sp)
+
+
+def configure_cop_opencl_node(node, cl_path: str = '', code: Optional[str] = None) -> bool:
+    """Populate a Copernicus ``opencl`` COP node from a ``.cl`` file and configure
+    its Run Over mode, Signature inputs/outputs, Bindings, and spare parameters."""
+    if node is None:
+        return False
+
+    src = _read_opencl_source(cl_path) if code is None else code
+    if not src:
+        return False
+
+    kernel_parm = node.parm('kernelcode')
+    if kernel_parm is not None:
+        kernel_parm.set(src)
+
+    raw_kernel = _extract_raw_kernel_name(src)
+    if raw_kernel:
+        kname_parm = node.parm('kernelname')
+        if kname_parm is not None:
+            with contextlib.suppress(Exception):
+                kname_parm.set(raw_kernel)
+
+    has_bindings = False
+    try:
+        import hou
+        ocl_extract = getattr(getattr(hou, 'text', None), 'oclExtractBindings', None)
+        if callable(ocl_extract):
+            has_bindings = bool(ocl_extract(src))
+        else:
+            has_bindings = bool(_OCL_BIND_LINE_RE.search(src))
+    except Exception:
+        has_bindings = bool(_OCL_BIND_LINE_RE.search(src))
+
+    if has_bindings:
+        # Reset default/stale ports and bindings so the file's directives own the signature.
+        for mp_name in ('inputs', 'outputs', 'bindings'):
+            mp = node.parm(mp_name)
+            if mp is not None:
+                with contextlib.suppress(Exception):
+                    mp.set(0)
+
+    try:
+        import vexpressionmenu
+        builder = getattr(vexpressionmenu, 'createSpareParmsFromOCLBindings', None)
+        if callable(builder):
+            builder(node, 'kernelcode')
+            return True
+    except (ImportError, AttributeError):
+        pass
+
+    _configure_cop_opencl_fallback(node, src)
+    return True
+
+
 def _attach_mtlx_normalmap(parent, tex_node):
     """Create and wire a Karma MikkT-configured ``mtlxnormalmap`` downstream of *tex_node*."""
     if parent is None or tex_node is None:
@@ -3982,6 +4427,8 @@ class AssetLoader:
                 return self._load_ies(entry, use_absolute=use_absolute)
             elif entry.asset_type == 'audio':
                 return self._load_audio(entry, use_absolute=use_absolute)
+            elif entry.asset_type == 'opencl':
+                return self._load_opencl(entry, use_absolute=use_absolute)
         finally:
             # Transient per-load flag — consume even on failure/early-return so a
             # stale stamp can't misroute later loads or serialize into the scan cache.
@@ -4291,6 +4738,73 @@ class AssetLoader:
             return fchop
 
         self._note('Drop audio assets in a CHOP network, /ch, or /obj, or onto an existing File CHOP.')
+        return None
+
+    def _load_opencl(self, entry: AssetEntry, use_absolute: bool = False):
+        """Drop an OpenCL (``.cl``) file into a Copernicus COP network as an
+        ``opencl`` COP with parms, signatures, and bindings auto-configured, or
+        update an existing ``opencl`` COP when dropped directly onto it."""
+        import hou
+
+        raw_path = (entry.metadata or {}).get('file', '')
+        if not raw_path:
+            return None
+        code = _read_opencl_source(raw_path)
+        if not code:
+            self._note(f'Could not read OpenCL file: {raw_path}')
+            return None
+
+        hit = self._drop_hit_node()
+        if hit is not None:
+            try:
+                htype = hit.type()
+                if htype.category().name() == 'Cop' and htype.name() == 'opencl':
+                    with hou.undos.group('SoulAssetLib: Update OpenCL COP'):
+                        configure_cop_opencl_node(hit, raw_path, code=code)
+                    self._set_status_msg(f'Updated OpenCL on {hit.name()} to "{entry.name}".')
+                    return hit
+            except Exception:
+                pass
+            try:
+                if hit.childTypeCategory().name() == 'Cop':
+                    with hou.undos.group('SoulAssetLib: Load OpenCL COP'):
+                        node = hit.createNode('opencl', _safe_node_name(entry.name))
+                        configure_cop_opencl_node(node, raw_path, code=code)
+                        node.setSelected(True, clear_all_selected=True)
+                    return node
+            except Exception:
+                pass
+
+        net = _network_editor_pwd()
+        if net is None:
+            self._note('Drop OpenCL (.cl) assets inside a Copernicus COP network (copnet).')
+            return None
+
+        try:
+            cat_name = net.childTypeCategory().name()
+        except Exception:
+            cat_name = ''
+
+        if cat_name == 'Cop':
+            with hou.undos.group('SoulAssetLib: Load OpenCL COP'):
+                before = set(net.children())
+                node = net.createNode('opencl', _safe_node_name(entry.name))
+                configure_cop_opencl_node(node, raw_path, code=code)
+                _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=node)
+                node.setSelected(True, clear_all_selected=True)
+            return node
+
+        if cat_name == 'CopNet':
+            with hou.undos.group('SoulAssetLib: Load OpenCL COP'):
+                before = set(net.children())
+                copnet = net.createNode('copnet', _safe_node_name(entry.name))
+                _place_new_nodes(net, before, drop_pos=self._drop_net_pos, anchor=copnet)
+                node = copnet.createNode('opencl', _safe_node_name(entry.name))
+                configure_cop_opencl_node(node, raw_path, code=code)
+                copnet.setSelected(True, clear_all_selected=True)
+            return node
+
+        self._note('Drop OpenCL (.cl) assets inside a Copernicus COP network (copnet).')
         return None
 
     def load_material_only(self, entry: AssetEntry, renderer_name: str,

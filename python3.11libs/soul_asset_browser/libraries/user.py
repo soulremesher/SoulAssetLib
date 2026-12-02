@@ -35,8 +35,9 @@ _FONT_EXTS  = {'.ttf', '.otf', '.ttc', '.pfb', '.pfa', '.woff', '.woff2'}
 _VECTOR_EXTS = {'.svg', '.ai', '.eps'}
 _IES_EXTS    = {'.ies'}
 _AUDIO_EXTS  = {'.wav', '.mp3', '.flac', '.ogg', '.aiff', '.aif'}
+_OPENCL_EXTS = {'.cl'}
 _ALL_EXTS     = (_IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS | _HDA_EXTS
-                 | _SBSAR_EXTS | _FONT_EXTS | _VECTOR_EXTS | _IES_EXTS | _AUDIO_EXTS)
+                 | _SBSAR_EXTS | _FONT_EXTS | _VECTOR_EXTS | _IES_EXTS | _AUDIO_EXTS | _OPENCL_EXTS)
 
 
 def geo_ext_split(fname: str):
@@ -1191,6 +1192,86 @@ def _generate_audio_thumb(file_path: str, thumb_path: str, size: int = 256) -> b
         return False
 
 
+def _generate_opencl_thumb(file_path: str, thumb_path: str, size: int = 256) -> bool:
+    """Render a dark code-card thumbnail for an OpenCL (.cl) kernel file."""
+    try:
+        try:
+            from PySide6.QtGui import QImage, QPainter, QColor, QFont
+            from PySide6.QtCore import Qt, QRect, QRectF
+            _fmt = QImage.Format.Format_RGBA8888
+            _aa = QPainter.RenderHint.Antialiasing
+            _ta = QPainter.RenderHint.TextAntialiasing
+            _nopen = Qt.PenStyle.NoPen
+            _align_l = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            _align_c = Qt.AlignmentFlag.AlignCenter
+        except ImportError:
+            from PySide2.QtGui import QImage, QPainter, QColor, QFont
+            from PySide2.QtCore import Qt, QRect, QRectF
+            _fmt = QImage.Format_RGBA8888
+            _aa = QPainter.Antialiasing
+            _ta = QPainter.TextAntialiasing
+            _nopen = Qt.NoPen
+            _align_l = Qt.AlignLeft | Qt.AlignVCenter
+            _align_c = Qt.AlignCenter
+    except Exception:
+        return False
+
+    try:
+        with open(file_path, 'r', encoding='utf-8-sig', errors='replace') as fh:
+            raw_lines = [ln.rstrip() for ln in fh.read(4096).splitlines()]
+    except OSError:
+        return False
+
+    code_lines = [ln.strip() for ln in raw_lines if ln.strip()][:8]
+    try:
+        img = QImage(size, size, _fmt)
+        img.fill(QColor('#14161c'))
+        painter = QPainter(img)
+        painter.setRenderHint(_aa, True)
+        painter.setRenderHint(_ta, True)
+
+        # Header pill
+        pad = int(size * 0.08)
+        badge_h = int(size * 0.13)
+        painter.setPen(_nopen)
+        painter.setBrush(QColor(100, 210, 255, 36))
+        painter.drawRoundedRect(QRectF(pad, pad, size - pad * 2, badge_h), 6.0, 6.0)
+
+        f_hdr = QFont()
+        f_hdr.setPixelSize(max(11, int(size * 0.07)))
+        f_hdr.setBold(True)
+        painter.setFont(f_hdr)
+        painter.setPen(QColor('#64d2ff'))
+        painter.drawText(QRect(pad + 8, pad, size - pad * 2 - 16, badge_h), _align_l, 'OpenCL')
+        painter.drawText(QRect(size - pad - 44, pad, 36, badge_h), _align_c, '.CL')
+
+        # Code preview lines
+        f_code = QFont('Consolas')
+        f_code.setStyleHint(QFont.StyleHint.Monospace if hasattr(QFont, 'StyleHint') else QFont.Monospace)
+        f_code.setPixelSize(max(9, int(size * 0.052)))
+        painter.setFont(f_code)
+
+        y = pad + badge_h + int(size * 0.06)
+        line_h = int(size * 0.082)
+        for ln in code_lines:
+            if y + line_h > size - pad:
+                break
+            snippet = ln[:30] + ('…' if len(ln) > 30 else '')
+            if ln.startswith('#bind') or ln.startswith('#runover'):
+                painter.setPen(QColor('#7fd4ff'))
+            elif '@KERNEL' in ln or 'kernel void' in ln:
+                painter.setPen(QColor('#ffd27d'))
+            else:
+                painter.setPen(QColor('#c8d0dc'))
+            painter.drawText(QRect(pad, y, size - pad * 2, line_h), _align_l, snippet)
+            y += line_h
+
+        painter.end()
+        return _save_qimage_png(img, thumb_path)
+    except Exception:
+        return False
+
+
 def _generate_font_thumb(file_path: str, thumb_path: str, size: int = 256) -> bool:
     """Render a high-contrast font specimen PNG ('Aa' + sample) using Qt's font loader."""
     try:
@@ -1332,6 +1413,7 @@ def _classify_non_image(fname: str) -> Optional[str]:
     if ext in _VECTOR_EXTS: return 'vector'
     if ext in _IES_EXTS:    return 'ies'
     if ext in _AUDIO_EXTS:  return 'audio'
+    if ext in _OPENCL_EXTS: return 'opencl'
     if ext in _JSON_EXTS or ext in _HDA_EXTS: return 'node_tree'
     if ext in _PALETTE_EXTS or ext == '.txt': return 'palette'
     return None
@@ -1869,7 +1951,7 @@ class UserLibraryProvider(LibraryProvider):
                     image_files.append(fname)
                 elif ext in _HDR_EXTS or _is_model_ext_file(dirpath, fname):
                     other_files.append(fname)
-                elif ext in _HDA_EXTS or ext in _SBSAR_EXTS or ext in _FONT_EXTS or ext in _VECTOR_EXTS or ext in _IES_EXTS or ext in _AUDIO_EXTS:
+                elif ext in _HDA_EXTS or ext in _SBSAR_EXTS or ext in _FONT_EXTS or ext in _VECTOR_EXTS or ext in _IES_EXTS or ext in _AUDIO_EXTS or ext in _OPENCL_EXTS:
                     other_files.append(fname)
                 elif ext in _JSON_EXTS:
                     _jp = os.path.join(dirpath, fname)
@@ -2287,12 +2369,13 @@ class UserLibraryProvider(LibraryProvider):
                         meta['node_tree_meta'] = _node_tree_meta(full_path)
                         if meta['node_tree_meta'].get('is_material_preset'):
                             continue
-                if asset_type in ('font', 'vector', 'ies', 'audio'):
+                if asset_type in ('font', 'vector', 'ies', 'audio', 'opencl'):
                     _thumb_makers = {
                         'font':   ('_font_preview.png',   _generate_font_thumb),
                         'vector': ('_vector_preview.png', _generate_vector_thumb),
                         'ies':    ('_ies_preview.png',    _generate_ies_thumb),
                         'audio':  ('_audio_preview.png',  _generate_audio_thumb),
+                        'opencl': ('_opencl_preview.png', _generate_opencl_thumb),
                     }
                     _suf, _gen = _thumb_makers[asset_type]
                     thumb_path = _ensure_cached_thumb(full_path, _suf, _gen)

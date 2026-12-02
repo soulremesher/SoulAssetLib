@@ -1066,6 +1066,7 @@ _FILTER_TYPES = (
     ('vector',    'Vector'),
     ('font',      'Font'),
     ('audio',     'Audio'),
+    ('opencl',    'OpenCL'),
     ('node_tree', 'Node Tree'),
 )
 _FILTER_RENDERERS = ()

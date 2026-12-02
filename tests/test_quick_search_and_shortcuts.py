@@ -346,8 +346,50 @@ class QuickSearchTests(unittest.TestCase):
     def test_parse_query_prefixes_and_tokens(self):
         self.assertEqual(quick_search.parse_query('m: Red Brick'), ('m', ['red', 'brick']))
         self.assertEqual(quick_search.parse_query('h:studio'), ('h', ['studio']))
+        self.assertEqual(quick_search.parse_query('c:blur'), ('c', ['blur']))
         self.assertEqual(quick_search.parse_query('f:'), ('f', []))
         self.assertEqual(quick_search.parse_query('oak tree'), (None, ['oak', 'tree']))
+
+    def test_opencl_prefix_and_lazy_subtitles_and_incremental_narrowing(self):
+        ocl = _make_entry('Blur_Kernel', 'opencl', folder='COPs/Filters')
+        mat = _make_entry('Brick_Material', 'material', folder='Walls')
+        brick2 = _make_entry('Brick_Wall_Damaged', 'model', folder='Walls')
+        brick3 = _make_entry('Bridge_Stone', 'model', folder='Props')
+        favs = {quick_search.favorite_entry_key(brick3)}
+
+        idx = quick_search.SearchIndex([mat, brick2, brick3, ocl])
+        # Subtitles are computed lazily on demand rather than eagerly for every entry.
+        self.assertEqual(idx._subtitles, {})
+        sub = idx.subtitle_for(ocl)
+        self.assertIn('OPENCL', sub)
+        self.assertEqual(len(idx._subtitles), 1)
+
+        # c: prefix filters OpenCL entries.
+        self.assertEqual([e.name for e in idx.search('c: blur')], ['Blur_Kernel'])
+
+        # Empty-query fast path respects recents > favorites > alphabetical.
+        quick_search.record_recent_entry(mat)
+        empty_res = idx.search('', favorites=favs, limit=4)
+        self.assertEqual(empty_res[0].name, 'Brick_Material')
+        self.assertEqual(empty_res[1].name, 'Bridge_Stone')
+
+        # Incremental narrowing ('br' -> 'bri' -> 'brick') and widening ('brick' -> 'br')
+        self.assertEqual(
+            [e.name for e in idx.search('br', limit=10)],
+            ['Brick_Material', 'Brick_Wall_Damaged', 'Bridge_Stone'],
+        )
+        self.assertEqual(
+            [e.name for e in idx.search('bri', limit=10)],
+            ['Brick_Material', 'Brick_Wall_Damaged', 'Bridge_Stone'],
+        )
+        self.assertEqual(
+            [e.name for e in idx.search('brick', limit=10)],
+            ['Brick_Material', 'Brick_Wall_Damaged'],
+        )
+        self.assertEqual(
+            [e.name for e in idx.search('br', limit=10)],
+            ['Brick_Material', 'Brick_Wall_Damaged', 'Bridge_Stone'],
+        )
 
     def test_ranking_prefers_exact_and_prefix_and_recent(self):
         exact = _make_entry('Brick', 'material', folder='Walls')
@@ -423,7 +465,7 @@ class QuickSearchTests(unittest.TestCase):
 
         entries = [
             _make_entry(f'Asset_{i:04d}', 'material' if i % 2 == 0 else 'model', folder=f'Cat{i % 20}/Sub')
-            for i in range(3000)
+            for i in range(10000)
         ]
         target = _make_entry('Hero_Brick_Wall', 'material', folder='Architecture/Bricks', tags=['weathered'])
         entries.append(target)
@@ -432,14 +474,14 @@ class QuickSearchTests(unittest.TestCase):
         idx1 = quick_search.get_search_index(entries)
         idx2 = quick_search.get_search_index(entries)
         self.assertIs(idx1, idx2)
-        self.assertEqual(len(idx1), 3001)  # folder excluded
+        self.assertEqual(len(idx1), 10001)  # folder excluded
 
         t0 = time.perf_counter()
         for q in ('brick', 'm: hero brick', 'weathered', 'asset_1234', ''):
             res = idx1.search(q, limit=30)
             self.assertLessEqual(len(res), 30)
         elapsed = time.perf_counter() - t0
-        self.assertLess(elapsed, 0.5)
+        self.assertLess(elapsed, 0.3)
         self.assertEqual(idx1.search('m: hero brick', limit=5)[0].name, 'Hero_Brick_Wall')
 
     def test_extract_panel_tags_prefers_in_memory_tag_index_without_sqlite(self):

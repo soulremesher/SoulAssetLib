@@ -15,12 +15,12 @@ from .libraries.user import (
     UserLibraryProvider, _is_texture_map, _exr_is_env,
     _classify_fbx_rig, _fbx_rig_markers, is_vdb, geo_ext_split,
     _IMAGE_EXTS, _HDR_EXTS, _MODEL_EXTS, _FONT_EXTS,
-    _VECTOR_EXTS, _IES_EXTS, _AUDIO_EXTS,
+    _VECTOR_EXTS, _IES_EXTS, _AUDIO_EXTS, _OPENCL_EXTS,
 )
 
 _ENV_EXTS = {'.hdr', '.hdri'}
 RECOGNIZED_EXTS = (_IMAGE_EXTS | _HDR_EXTS | _MODEL_EXTS | _FONT_EXTS
-                   | _VECTOR_EXTS | _IES_EXTS | _AUDIO_EXTS)
+                   | _VECTOR_EXTS | _IES_EXTS | _AUDIO_EXTS | _OPENCL_EXTS)
 
 
 def _is_recognized_file(path):
@@ -133,6 +133,7 @@ def classify_external_files(paths, prefer_16bit=False, default_lod='lod0',
         vectors = [f for f in files if geo_ext_split(f)[1] in _VECTOR_EXTS]
         ies_files = [f for f in files if geo_ext_split(f)[1] in _IES_EXTS]
         audios = [f for f in files if geo_ext_split(f)[1] in _AUDIO_EXTS]
+        opencl_files = [f for f in files if geo_ext_split(f)[1] in _OPENCL_EXTS]
 
         grouped = set()
         mat_groups = {}
@@ -207,6 +208,8 @@ def classify_external_files(paths, prefer_16bit=False, default_lod='lod0',
             entries.append(_single_entry(f, 'ies', lib))
         for f in audios:
             entries.append(_single_entry(f, 'audio', lib))
+        for f in opencl_files:
+            entries.append(_single_entry(f, 'opencl', lib))
 
     return entries
 

@@ -293,6 +293,7 @@ _TYPE_LABELS = {
     'vector':    'VEC',
     'ies':       'IES',
     'audio':     'AUDIO',
+    'opencl':    'OCL',
 }
 _FONT_EXT_LABELS: dict = {
     '.ttf': 'TTF', '.otf': 'OTF', '.ttc': 'TTC',
