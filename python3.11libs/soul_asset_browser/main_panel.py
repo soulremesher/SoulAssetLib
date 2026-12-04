@@ -8288,6 +8288,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             self._save_native_material_network(nodes, target_folder)
         elif palette is not None and not any(self._loader._ramp_parm_for(n) for n in nodes):
             self._save_palette(nodes, palette, target_folder)
+        elif all(self._is_opencl_node(n) for n in nodes):
+            self._save_opencl_nodes(nodes, target_folder)
         elif all(n.children() for n in nodes):
             self._save_containers_individually(nodes, target_folder,
                                                node_serializer)
@@ -8299,6 +8301,97 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             self._reload_library(prov, force=True)
         else:
             self._load_libraries(force=True)
+
+    @staticmethod
+    def _is_opencl_node(node) -> bool:
+        try:
+            htype = node.type()
+            return htype.category().name() == 'Cop' and htype.name() == 'opencl'
+        except Exception:
+            return False
+
+    @staticmethod
+    def _extract_opencl_code(node) -> str:
+        try:
+            kparm = node.parm('kernelcode')
+            if kparm is not None:
+                code = kparm.evalAsString()
+                if code and code.strip():
+                    return code
+        except Exception:
+            pass
+        for pname in ('filename', 'kernelfile'):
+            try:
+                fparm = node.parm(pname)
+                if fparm is not None:
+                    fpath = fparm.evalAsString()
+                    if fpath:
+                        from .asset_loader import _read_opencl_source
+                        code = _read_opencl_source(fpath)
+                        if code and code.strip():
+                            return code
+            except Exception:
+                pass
+        return ''
+
+    def _save_opencl_nodes(self, nodes, target_folder):
+        import hou
+        if len(nodes) == 1:
+            node = nodes[0]
+            btn, name = hou.ui.readInput(
+                'OpenCL asset name:',
+                buttons=('Save', 'Cancel'),
+                title='Save OpenCL [Soul]',
+                initial_contents=node.name(),
+            )
+            if btn != 0 or not name.strip():
+                return
+            names = [name.strip()]
+        else:
+            listing = '\n'.join('  • ' + n.name() for n in nodes)
+            btn, _ = hou.ui.readInput(
+                'Save {} OpenCL assets individually?\n\n{}'.format(
+                    len(nodes), listing),
+                buttons=('Save All', 'Cancel'),
+                title='Save OpenCL [Soul]',
+            )
+            if btn != 0:
+                return
+            names = [n.name() for n in nodes]
+
+        failed = []
+        saved = 0
+        for node, name in zip(nodes, names):
+            stem = name[:-3] if name.lower().endswith('.cl') else name
+            code = self._extract_opencl_code(node)
+            if not code.strip():
+                failed.append(f'{name}: OpenCL kernel code is empty')
+                continue
+            save_path = os.path.join(target_folder, stem + '.cl')
+            try:
+                if not self._confirm_overwrite(save_path):
+                    continue
+                if not self._reserve_cap_saves([save_path]):
+                    break
+                with open(save_path, 'w', encoding='utf-8', newline='\n') as fh:
+                    fh.write(code)
+                session_snapshot.invalidate_paths(_USER_LIBS_FILE, [save_path])
+                saved += 1
+            except Exception as e:
+                failed.append('{}: {}'.format(name, e))
+            finally:
+                usd_catalog.release_failed_cap_saves([save_path])
+
+        if failed:
+            hou.ui.displayMessage(
+                'Some saves failed:\n' + '\n'.join(failed),
+                severity=hou.severityType.Warning,
+            )
+        if saved:
+            hou.ui.setStatusMessage(
+                f'Saved {saved} OpenCL asset(s).',
+                severity=hou.severityType.Message,
+            )
 
     def _save_containers_individually(self, nodes, target_folder,
                                       node_serializer):

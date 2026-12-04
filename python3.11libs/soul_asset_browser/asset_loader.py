@@ -2442,7 +2442,7 @@ def _network_box_at_cursor(pane, net_pos):
             item = hit[0]
         except Exception:
             continue
-        if _is_network_box_item(item):
+        if _is_network_box_item(item) and not (getattr(item, 'isMinimized', None) and item.isMinimized()):
             boxes.append(item)
     if not boxes:
         try:
@@ -2462,26 +2462,24 @@ def _network_box_at_cursor(pane, net_pos):
 
 def _network_box_contains_pos(box, pos) -> bool:
     try:
+        if getattr(box, 'isMinimized', None) and box.isMinimized():
+            return False
         bpos = box.position()
         bsize = box.size()
         x0 = bpos[0]
         x1 = bpos[0] + bsize[0]
         y0 = bpos[1]
-        y_down = bpos[1] - bsize[1]
-        y_up = bpos[1] + bsize[1]
+        y1 = bpos[1] + bsize[1]
         x = pos[0]
         y = pos[1]
-        in_x = min(x0, x1) <= x <= max(x0, x1)
-        in_y = ((min(y0, y_down) <= y <= max(y0, y_down))
-                or (min(y0, y_up) <= y <= max(y0, y_up)))
-        return in_x and in_y
+        return min(x0, x1) <= x <= max(x0, x1) and min(y0, y1) <= y <= max(y0, y1)
     except Exception:
         return False
 
 
 _PBR_CHANNEL_SYNONYMS = {
     'basecolor': [
-        'basecolor', 'base_color', 'basecol', 'base_col', 'color', 'col',
+        'basecolor', 'base_color', 'basecolo', 'basecol', 'base_col', 'color', 'col',
         'diffuse', 'diff', 'albedo', 'diffuse_color', 'base_color_texture',
         'diffuse_map', 'diff_map', 'basecolor_map', 'base_color_map',
         'albedo_map', 'col_map', 'color_map', 'diffuse_file', 'diff_file',
@@ -2495,6 +2493,7 @@ _PBR_CHANNEL_SYNONYMS = {
     ],
     'normal': [
         'normal', 'norm', 'nor', 'nrm', 'normalmap', 'normal_map',
+        'normalgl', 'normal_gl', 'normaldx', 'normal_dx',
         'tangent_normal', 'normals', 'norm_map', 'nor_map', 'normal_tex',
         'bump_normal', 'n_map', 'normal_filepath', 'normalfilepath',
         'normal_file', 'norm_file',
@@ -2507,7 +2506,7 @@ _PBR_CHANNEL_SYNONYMS = {
     'displacement': [
         'displacement', 'disp', 'disp_map', 'displacement_map',
         'displacement_texture', 'disp_tex', 'height', 'height_map',
-        'height_texture', 'displacement_file', 'disp_file',
+        'height_texture', 'height_file', 'heightfile', 'displacement_file', 'disp_file',
     ],
     'ambient_occlusion': [
         'ambient_occlusion', 'ambientocclusion', 'occlusion', 'ao',
@@ -3534,6 +3533,8 @@ class AssetLoader:
             self._lop_material_parent = None
             self._batch_matlib_before = None
             self._batch_obj_materials = set()
+            self._drop_box_parent = None
+            self._drop_box_before = None
             from . import viewport_thumbs
             viewport_thumbs.resume()
 
@@ -6274,17 +6275,35 @@ class AssetLoader:
         if node is None or not hasattr(node, 'parm'):
             return None
         low = tex_parm_name.lower()
-        candidates = [
-            f'use_{low}', f'enable_{low}', f'{low}_use', f'{low}_enable', f'{low}_on', f'has_{low}'
-        ]
-        for suffix in ('_map', '_texture', '_tex', '_file', '_filepath', '_path', '_image'):
-            if low.endswith(suffix):
-                base = low[:-len(suffix)]
-                candidates.extend([
-                    f'use_{base}', f'enable_{base}', f'{base}_use', f'{base}_enable',
-                    f'{base}_on', f'has_{base}', f'use_{base}_map', f'enable_{base}_map',
-                    f'use_{base}_texture', f'enable_{base}_texture'
+        bases = [low]
+        prefixes = (
+            'map_', 'tex_', 'file_', 'filepath_', 'path_', 'image_', 'img_',
+            'mat_', 'pbr_', 'in_', 'input_', 'shader_', 'parm_',
+        )
+        suffixes = ('_map', '_texture', '_tex', '_file', '_filepath', '_path', '_image', '_img')
+        for prefix in prefixes:
+            if low.startswith(prefix) and len(low) > len(prefix):
+                bases.append(low[len(prefix):])
+        for b in list(bases):
+            for suffix in suffixes:
+                if b.endswith(suffix) and len(b) > len(suffix):
+                    bases.append(b[:-len(suffix)])
+        candidates = []
+        seen = set()
+        for idx, base in enumerate(bases):
+            patterns = [
+                f'use_{base}', f'enable_{base}', f'{base}_use', f'{base}_enable',
+                f'{base}_on', f'has_{base}',
+            ]
+            if idx > 0:
+                patterns.extend([
+                    f'use_{base}_map', f'enable_{base}_map',
+                    f'use_{base}_texture', f'enable_{base}_texture',
                 ])
+            for c in patterns:
+                if c not in seen:
+                    seen.add(c)
+                    candidates.append(c)
         for c in candidates:
             p = node.parm(c)
             if p is not None:
@@ -6353,6 +6372,9 @@ class AssetLoader:
                 effective_target.type().name() == 'materiallibrary'
                 or (effective_target.parent() is not None and effective_target.parent().type().name() == 'materiallibrary')
             )
+        is_cop = False
+        with contextlib.suppress(Exception):
+            is_cop = _is_cop_network(effective_target) or _is_cop_network(effective_target.parent())
 
         # Build mapping of incoming channels to paths
         incoming_by_channel = {}
@@ -6388,7 +6410,7 @@ class AssetLoader:
                     toggle = self._find_parm_toggle(effective_target, target_parm.name())
 
                     if raw_path:
-                        resolved = raw_path if use_absolute else self._relativize(raw_path, allow_spaces=is_lop)
+                        resolved = raw_path if use_absolute else self._relativize(raw_path, allow_spaces=(is_lop or is_cop))
                         try:
                             target_parm.deleteAllKeyframes()
                         except Exception:
@@ -6458,7 +6480,7 @@ class AssetLoader:
 
                     target_parm = effective_target.parm(target_parm_name) if target_parm_name else None
                     if target_parm is not None:
-                        resolved = raw_path if use_absolute else self._relativize(raw_path, allow_spaces=is_lop)
+                        resolved = raw_path if use_absolute else self._relativize(raw_path, allow_spaces=(is_lop or is_cop))
                         try:
                             target_parm.deleteAllKeyframes()
                         except Exception:
@@ -6530,20 +6552,46 @@ class AssetLoader:
                         pass
 
         # In COP networks, dropping onto an existing `file` COP node overrides its file
-        # parameter directly with the user's chosen map (single popup, no new node).
+        # parameter directly, while dropping onto an HDA / subnet with PBR map parms
+        # populates matching `map_*` / `use_*` parameters (clearing missing maps when All).
         if not self._drop_is_viewport and _is_cop_network(pwd):
             if not maps:
                 return
+            is_plain_file_cop = False
+            if target_node is not None:
+                with contextlib.suppress(Exception):
+                    is_plain_file_cop = (target_node.type().name() == 'file')
+            has_pbr_target = False
+            if target_node is not None and not is_plain_file_cop:
+                pbr_parms = self._find_texture_parms_on_node(target_node)
+                is_multi_pbr = len(pbr_parms) >= 2 or (
+                    len(pbr_parms) == 1
+                    and next(iter(pbr_parms.values())).name().lower() not in ('file', 'filename', 'filename1', 'map')
+                )
+                is_subnet = hasattr(target_node, 'isSubNetwork') and target_node.isSubNetwork()
+                has_pbr_target = is_multi_pbr or is_subnet
             cop_file_parm = None
-            if target_node is not None and hasattr(target_node, 'parm'):
+            if target_node is not None and not has_pbr_target and hasattr(target_node, 'parm'):
                 for pname in ('filename', 'file', 'filename1', 'map'):
                     p = target_node.parm(pname)
                     if p is not None:
                         cop_file_parm = p
                         break
-            chosen_maps = self._prompt_pbr_map_choice(entry, maps)
+            if not hou.isUIAvailable() and '_pbr_map_choice' not in (entry.metadata or {}):
+                chosen_maps, is_all = list(maps), True
+            else:
+                choice = self._prompt_pbr_map_choice(entry, maps, return_is_all=True)
+                if not choice:
+                    return target_node if target_node is not None else None
+                if isinstance(choice, tuple) and len(choice) == 2:
+                    chosen_maps, is_all = choice
+                else:
+                    chosen_maps, is_all = list(choice), False
             if not chosen_maps:
                 return target_node if target_node is not None else None
+            if has_pbr_target and target_node is not None:
+                if self._apply_pbr_to_shader_node(target_node, entry, chosen_maps, use_absolute=use_absolute, is_all=is_all):
+                    return target_node
             if cop_file_parm is not None:
                 with hou.undos.group('SoulAssetLib: Update COP File Map'):
                     _ch0, _lbl0, raw_path0 = chosen_maps[0]
