@@ -260,6 +260,41 @@ def _is_locked_hda(node) -> bool:
         return False
 
 
+def _skip_children_for_node(node) -> bool:
+    """True when capturing *node* should stop at its top-level parameter interface.
+
+    Locked HDAs and custom (non-$HFS) HDAs expose their controls at the HDA
+    boundary; serializing hundreds of internal SOP/VOP nodes even when unlocked
+    creates huge preset files and slows down saving.
+    """
+    if _is_locked_hda(node):
+        return True
+    try:
+        defn = node.type().definition()
+        lib_path = defn.libraryFilePath() if defn is not None else ''
+    except Exception:
+        return False
+    if not lib_path or lib_path == 'Embedded':
+        return False
+    hfs = ''
+    try:
+        import hou
+        hfs = hou.getenv('HFS') or ''
+    except Exception:
+        pass
+    if not hfs:
+        hfs = os.environ.get('HFS', '')
+    if hfs:
+        try:
+            norm_lib = os.path.normcase(os.path.normpath(lib_path))
+            norm_hfs = os.path.normcase(os.path.normpath(hfs)).rstrip('\\/') + os.sep
+            if norm_lib.startswith(norm_hfs):
+                return False
+        except Exception:
+            pass
+    return True
+
+
 def capture_for_asset(nodes, label: str) -> dict:
     """Capture a preset for one or more nodes belonging to a library asset.
 
@@ -278,7 +313,7 @@ def capture_for_asset(nodes, label: str) -> dict:
 
     def _capture_children(container):
         child_map = {}
-        if _is_locked_hda(container):
+        if _skip_children_for_node(container):
             return child_map
         sub_children = getattr(container, 'allSubChildren', None)
         if not callable(sub_children):

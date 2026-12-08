@@ -393,6 +393,106 @@ class PaneToggleTests(unittest.TestCase):
         finally:
             hou.session.soul_asset_browser_panel = old_panel
 
+    def test_ensure_docked_panel_started_pumps_events_for_async_panel_creation(self):
+        import hou
+        pane = _MockPane(103)
+        parm_tab = _MockTab(hou.paneTabType.Parm, 'parm1', pane=pane)
+        browser_tab = _MockTab(hou.paneTabType.PythonPanel, 'sal1', iface_name='SoulAssetBrowser', pane=pane)
+        pane._tabs = [parm_tab, browser_tab]
+        pane._current = parm_tab
+
+        created_panel = SimpleNamespace(name='deferred_created')
+        pump_calls = {'n': 0}
+
+        def _process_events():
+            pump_calls['n'] += 1
+            if pump_calls['n'] >= 2:
+                hou.session.soul_asset_browser_panel = created_panel
+
+        fake_qtwidgets = types.ModuleType('PySide6.QtWidgets')
+        fake_qtwidgets.QApplication = SimpleNamespace(
+            instance=lambda: SimpleNamespace(processEvents=_process_events)
+        )
+        fake_pyside6 = types.ModuleType('PySide6')
+        fake_pyside6.QtWidgets = fake_qtwidgets
+
+        desktop = SimpleNamespace(
+            paneTabs=lambda: pane._tabs,
+            floatingPanels=lambda: [],
+        )
+        old_panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+        hou.session.soul_asset_browser_panel = None
+        try:
+            with patch.dict(sys.modules, {'PySide6': fake_pyside6, 'PySide6.QtWidgets': fake_qtwidgets}), \
+                 patch.object(hou, 'isUIAvailable', return_value=True), \
+                 patch.object(hou.ui, 'curDesktop', return_value=desktop):
+                ok = pane_toggle.ensure_docked_panel_started(desktop)
+            self.assertTrue(ok)
+            self.assertGreaterEqual(pump_calls['n'], 2)
+            self.assertIs(pane.currentTab(), parm_tab)
+            self.assertIs(hou.session.soul_asset_browser_panel, created_panel)
+        finally:
+            hou.session.soul_asset_browser_panel = old_panel
+
+    def test_save_preset_from_opmenu_works_headlessly_without_open_panel(self):
+        import hou
+        from soul_pipeline import material_presets
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hda_path = os.path.join(tmp, 'TestTool.hdanc')
+            with open(hda_path, 'w', encoding='utf-8') as f:
+                f.write('hda')
+
+            parm_rows = SimpleNamespace(
+                name=lambda: 'rows',
+                eval=lambda: 12,
+                keyframes=lambda: (),
+                isLocked=lambda: False,
+                isMultiParmInstance=lambda: False,
+                parmTemplate=lambda: SimpleNamespace(
+                    type=lambda: SimpleNamespace(name=lambda: 'Int'),
+                    label=lambda: 'Rows',
+                    menuItems=lambda: (),
+                ),
+            )
+            defn = SimpleNamespace(libraryFilePath=lambda: hda_path)
+            hda_node = SimpleNamespace(
+                name=lambda: 'TestTool1',
+                userData=lambda _k: None,
+                parent=lambda: None,
+                parms=lambda: [parm_rows],
+                type=lambda: SimpleNamespace(
+                    name=lambda: 'TestTool',
+                    category=lambda: SimpleNamespace(name=lambda: 'Sop'),
+                    definition=lambda: defn,
+                ),
+            )
+
+            empty_desktop = SimpleNamespace(paneTabs=lambda: [], floatingPanels=lambda: [])
+            status_mock = MagicMock()
+            display_mock = MagicMock()
+            old_panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+            hou.session.soul_asset_browser_panel = None
+            try:
+                with patch.object(hou, 'isUIAvailable', return_value=True), \
+                     patch.object(hou, 'severityType', SimpleNamespace(Message=1, Warning=2, Error=3), create=True), \
+                     patch.object(hou, 'text', SimpleNamespace(expandString=lambda s: s), create=True), \
+                     patch.object(hou, 'getenv', lambda _k: '', create=True), \
+                     patch.object(hou.ui, 'curDesktop', return_value=empty_desktop), \
+                     patch.object(hou.ui, 'readInput', return_value=(0, 'Headless Look'), create=True), \
+                     patch.object(hou.ui, 'setStatusMessage', status_mock, create=True), \
+                     patch.object(hou.ui, 'displayMessage', display_mock):
+                    ok = pane_toggle.save_preset_from_opmenu(node=hda_node)
+                self.assertTrue(ok)
+                display_mock.assert_not_called()
+                status_mock.assert_called_once()
+                saved = material_presets.list_asset_presets(hda_path)
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0]['name'], 'Headless Look')
+                self.assertEqual(saved[0]['parameters']['rows']['value'], 12)
+            finally:
+                hou.session.soul_asset_browser_panel = old_panel
+
 
 def _make_entry(name, asset_type='model', lib_name='StudioLib', folder='Props/Wood', tags=()):
     lib = SimpleNamespace(name=lib_name, root='F:/Assets')

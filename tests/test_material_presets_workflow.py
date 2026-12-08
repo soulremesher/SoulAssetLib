@@ -228,7 +228,7 @@ class MaterialPresetsWorkflowTests(unittest.TestCase):
         self.assertIn('Save Preset [Soul]...', text)
         self.assertIn('panel.save_asset(', text)
         self.assertIn('panel.update_asset(', text)
-        self.assertIn('panel.save_preset(', text)
+        self.assertIn('save_preset_from_opmenu(', text)
         self.assertNotIn('soul_save_network', text)
 
     def test_panel_has_save_network_and_save_preset_and_aliases(self):
@@ -403,6 +403,88 @@ class MaterialPresetsWorkflowTests(unittest.TestCase):
         path3, nodes3 = _BrowserContent._resolve_asset_for_preset(fake_panel, [expanded_node])
         self.assertEqual(os.path.normpath(path3), os.path.normpath(str(dir_hda)))
         self.assertEqual(nodes3, [expanded_node])
+
+    def test_capture_for_asset_skips_internal_children_of_unlocked_custom_hda(self):
+        hda_file = Path(self.tmp_dir) / 'RoofTilesGen.hdanc'
+        hda_file.write_text('hda', encoding='utf-8')
+
+        child_node = MockNode('internal_sop1', 'box', [MockParm('sizex', 1.0)])
+        child_node.path = lambda: '/obj/geo1/RoofTilesGen1/internal_sop1'
+
+        # Unlocked custom HDA (isEditable=True, non-$HFS libraryFilePath)
+        hda_node = MockNode('RoofTilesGen1', 'RoofTilesGen', [MockParm('rows', 42, kind='Int')])
+        hda_node.path = lambda: '/obj/geo1/RoofTilesGen1'
+        hda_node.isEditable = lambda: True
+        hda_node.isLockedHDA = lambda: False
+        hda_node.allSubChildren = lambda: [child_node]
+        defn = types.SimpleNamespace(libraryFilePath=lambda: str(hda_file))
+        hda_node.type = lambda: types.SimpleNamespace(
+            name=lambda: 'RoofTilesGen',
+            category=lambda: types.SimpleNamespace(name=lambda: 'Sop'),
+            definition=lambda: defn,
+        )
+
+        hda_payload = material_presets.capture_for_asset([hda_node], 'NES_RoofTiles')
+        self.assertIn('rows', hda_payload['parameters'])
+        self.assertNotIn('child_parameters', hda_payload)
+
+        # Plain subnet / non-HDA container still captures children
+        subnet = MockNode('subnet1', 'subnet', [MockParm('label', 'main', kind='String')])
+        subnet.path = lambda: '/obj/geo1/subnet1'
+        subnet.allSubChildren = lambda: [child_node]
+        subnet.type = lambda: types.SimpleNamespace(
+            name=lambda: 'subnet',
+            category=lambda: types.SimpleNamespace(name=lambda: 'Sop'),
+            definition=lambda: None,
+        )
+        child_node.path = lambda: '/obj/geo1/subnet1/internal_sop1'
+        subnet_payload = material_presets.capture_for_asset([subnet], 'SubnetLook')
+        self.assertIn('child_parameters', subnet_payload)
+        self.assertIn('internal_sop1', subnet_payload['child_parameters'])
+
+    def test_resolve_asset_for_preset_prefers_selected_hda_over_ancestor_userdata(self):
+        from soul_asset_browser.main_panel import _BrowserContent
+
+        hda_file = Path(self.tmp_dir) / 'FenceGen.hdanc'
+        hda_file.write_text('hda', encoding='utf-8')
+        parent_asset = Path(self.tmp_dir) / 'ParentAsset.json'
+        parent_asset.write_text('{}', encoding='utf-8')
+
+        parent_geo = MockNode('geo1', 'geo', [])
+        parent_geo.userData = lambda k: str(parent_asset) if k == 'soul_asset_path' else None
+        parent_geo.type = lambda: types.SimpleNamespace(
+            name=lambda: 'geo',
+            category=lambda: types.SimpleNamespace(name=lambda: 'Object'),
+            definition=lambda: None,
+        )
+
+        hda_node = MockNode('FenceGen1', 'FenceGen', [MockParm('height', 2.0)])
+        hda_node._parent = parent_geo
+        hda_node.userData = lambda _k: None
+        defn = types.SimpleNamespace(libraryFilePath=lambda: str(hda_file))
+        hda_node.type = lambda: types.SimpleNamespace(
+            name=lambda: 'FenceGen',
+            category=lambda: types.SimpleNamespace(name=lambda: 'Sop'),
+            definition=lambda: defn,
+        )
+
+        fake_panel = types.SimpleNamespace(
+            _all_entries=[
+                AssetEntry(
+                    name='FenceGen',
+                    folder_path=str(hda_file.parent),
+                    asset_type='node_tree',
+                    metadata={'file': str(hda_file), 'hda_library': True},
+                ),
+            ],
+            _all_entries_flat=[],
+            _expand_path=lambda p: p,
+            _is_user_lib_path=lambda _p: False,
+        )
+
+        resolved_path, capture_nodes = _BrowserContent._resolve_asset_for_preset(fake_panel, [hda_node])
+        self.assertEqual(os.path.normpath(resolved_path), os.path.normpath(str(hda_file)))
+        self.assertEqual(capture_nodes, [hda_node])
 
 
 if __name__ == '__main__':

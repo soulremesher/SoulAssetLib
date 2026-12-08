@@ -623,10 +623,14 @@ def variants_for_entry(
         'folder', 'palette', 'hdri', 'texture', 'pbr', 'font', 'vector', 'ies', 'audio'
     ):
         try:
-            from .asset_loader import preset_key_path
             from soul_pipeline import material_presets
 
-            key_path = preset_key_path(entry)
+            try:
+                from .asset_loader import preset_key_path
+                key_path = preset_key_path(entry)
+            except Exception:
+                fp = md.get('file', '')
+                key_path = os.path.normpath(fp) if fp else ''
             if key_path:
                 if preset_cache is not None and key_path in preset_cache:
                     presets = preset_cache[key_path]
@@ -1297,7 +1301,7 @@ def show_quick_search() -> None:
                         icon,
                         f'{row.title}\n{row.subtitle}',
                     )
-                    item.setSizeHint(QSize(0, 36 if row.is_variant else 44))
+                    item.setSizeHint(QSize(0, 40 if row.is_variant else 44))
                     item.setData(_ROLE_ENTRY, row.entry)
                     item.setData(_ROLE_IS_VARIANT, row.is_variant)
                     is_last = row.is_variant and (

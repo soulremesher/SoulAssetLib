@@ -2131,6 +2131,9 @@ class AssetBrowserPanel(QWidget):
             'soul_asset_browser.sbsar_editor',
             'soul_asset_browser.preview_panel',
             'soul_asset_browser.project_collections',
+            'soul_pipeline.material_presets',
+            'soul_asset_browser.pane_toggle',
+            'soul_asset_browser.quick_search',
             # Reload main_panel last so all from-imports resolve to fresh classes
             'soul_asset_browser.main_panel',
         ]
@@ -8131,65 +8134,75 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         def _strip_digits(s: str) -> str:
             return _re.sub(r'[_\-\s]*\d+$', '', s or '').lower()
 
-        # 1. Check soul_asset_path userData on selected nodes or their enclosing containers
-        for n in nodes:
-            cur = n
-            while cur is not None:
-                try:
-                    ud = cur.userData('soul_asset_path')
-                except Exception:
-                    ud = None
-                if ud and (os.path.exists(ud) or os.path.exists(os.path.dirname(ud))):
-                    if cur is not n:
-                        return os.path.normpath(ud), [cur]
-                    return os.path.normpath(ud), nodes
-                try:
-                    cur = cur.parent()
-                except Exception:
-                    break
+        def _check_userdata(cur):
+            try:
+                ud = cur.userData('soul_asset_path')
+            except Exception:
+                ud = None
+            if ud and (os.path.exists(ud) or os.path.exists(os.path.dirname(ud))):
+                return os.path.normpath(ud)
+            return ''
 
-        # 2. Check if node (or ancestor) is a Digital Asset (HDA)
-        for n in nodes:
-            cur = n
-            while cur is not None:
+        def _check_hda(cur):
+            try:
+                defn = cur.type().definition()
+                lib_path = defn.libraryFilePath() if defn is not None else ''
+            except Exception:
+                lib_path = ''
+            if lib_path and lib_path != 'Embedded':
                 try:
-                    defn = cur.type().definition()
-                    lib_path = defn.libraryFilePath() if defn is not None else ''
+                    expanded_hda = self._expand_path(lib_path) or lib_path
                 except Exception:
-                    lib_path = ''
-                if lib_path and lib_path != 'Embedded':
+                    expanded_hda = lib_path
+                if expanded_hda and os.path.exists(expanded_hda):
+                    norm_hda = os.path.normpath(expanded_hda)
+                    hda_nc = os.path.normcase(norm_hda)
                     try:
-                        expanded_hda = self._expand_path(lib_path) or lib_path
+                        hda_real = os.path.normcase(os.path.realpath(norm_hda))
                     except Exception:
-                        expanded_hda = lib_path
-                    if expanded_hda and os.path.exists(expanded_hda):
-                        norm_hda = os.path.normpath(expanded_hda)
-                        hda_nc = os.path.normcase(norm_hda)
+                        hda_real = hda_nc
+                    for entry in (*getattr(self, '_all_entries', ()), *getattr(self, '_all_entries_flat', ())):
+                        ef = (entry.metadata or {}).get('file', '')
+                        if not ef:
+                            continue
                         try:
-                            hda_real = os.path.normcase(os.path.realpath(norm_hda))
+                            ef_exp = self._expand_path(ef) or ef
                         except Exception:
-                            hda_real = hda_nc
-                        # Check if HDA matches a library entry or sits inside a user lib
-                        for entry in (*getattr(self, '_all_entries', ()), *getattr(self, '_all_entries_flat', ())):
-                            ef = (entry.metadata or {}).get('file', '')
-                            if not ef:
-                                continue
-                            try:
-                                ef_exp = self._expand_path(ef) or ef
-                            except Exception:
-                                ef_exp = ef
-                            ef_norm = os.path.normpath(ef_exp)
-                            ef_nc = os.path.normcase(ef_norm)
-                            if ef_nc == hda_nc:
-                                return ef_norm, ([cur] if cur is not n else nodes)
-                            try:
-                                ef_real = os.path.normcase(os.path.realpath(ef_norm))
-                            except Exception:
-                                ef_real = ef_nc
-                            if ef_real == hda_real:
-                                return ef_norm, ([cur] if cur is not n else nodes)
-                        if self._is_user_lib_path(norm_hda):
-                            return norm_hda, ([cur] if cur is not n else nodes)
+                            ef_exp = ef
+                        ef_norm = os.path.normpath(ef_exp)
+                        ef_nc = os.path.normcase(ef_norm)
+                        if ef_nc == hda_nc:
+                            return ef_norm
+                        try:
+                            ef_real = os.path.normcase(os.path.realpath(ef_norm))
+                        except Exception:
+                            ef_real = ef_nc
+                        if ef_real == hda_real:
+                            return ef_norm
+                    if self._is_user_lib_path(norm_hda):
+                        return norm_hda
+            return ''
+
+        # 1. Check selected nodes directly first (own soul_asset_path, then own HDA)
+        for n in nodes:
+            found = _check_userdata(n)
+            if found:
+                return found, nodes
+        for n in nodes:
+            found = _check_hda(n)
+            if found:
+                return found, nodes
+
+        # 2. Walk ancestor containers for soul_asset_path or Digital Asset (HDA)
+        for n in nodes:
+            try:
+                cur = n.parent()
+            except Exception:
+                cur = None
+            while cur is not None:
+                found = _check_userdata(cur) or _check_hda(cur)
+                if found:
+                    return found, [cur]
                 try:
                     cur = cur.parent()
                 except Exception:
@@ -8273,13 +8286,14 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             is_update = any(str(p.get('name', '')).strip().lower() == name.lower() for p in existing_presets)
             preset_data = material_presets.capture_for_asset(capture_nodes, name)
             material_presets.save_asset_preset(asset_path, preset_data)
-            msg = f"Updated preset '{name}'." if is_update else f"Saved preset '{name}'."
+            base = os.path.basename(asset_path)
+            msg = f"Updated preset '{name}' for {base}." if is_update else f"Saved preset '{name}' for {base}."
             hou.ui.setStatusMessage(msg, severity=hou.severityType.Message)
             if hasattr(self, '_preview') and self._preview is not None:
                 # If the saved asset matches an entry in the library, select its new preset and refresh the side panel
                 from .asset_loader import preset_key_path
                 cur_entry = getattr(self._preview, '_current_entry', None)
-                if cur_entry is not None and preset_key_path(cur_entry).lower() == os.path.normpath(asset_path).lower():
+                if cur_entry is not None and os.path.normcase(os.path.normpath(preset_key_path(cur_entry))) == os.path.normcase(os.path.normpath(asset_path)):
                     cur_entry.metadata['selected_preset'] = name
                 self._preview.refresh_presets()
         except Exception as exc:

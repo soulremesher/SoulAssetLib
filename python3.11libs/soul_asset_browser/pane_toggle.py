@@ -154,6 +154,24 @@ def find_asset_browser_tab(desktop=None):
             continue
 
     if not candidates:
+        floating_fn = getattr(desktop, 'floatingPanels', None)
+        if callable(floating_fn):
+            try:
+                panels = floating_fn() or ()
+            except Exception:
+                panels = ()
+            for panel in panels:
+                try:
+                    for tab in panel.paneTabs():
+                        if tab.type() != hou.paneTabType.PythonPanel:
+                            continue
+                        iface = tab.activeInterface()
+                        if iface is not None and iface.name() == _PANEL_INTERFACE_NAME:
+                            candidates.append(tab)
+                except Exception:
+                    continue
+
+    if not candidates:
         _CACHED_BROWSER_TAB = None
         _CACHED_DESKTOP_KEY = None
         return None
@@ -468,6 +486,25 @@ def ensure_docked_panel_started(desktop=None) -> bool:
         pass
 
     shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+    if shell is None or not _is_qt_valid(shell):
+        try:
+            import time
+            try:
+                from PySide6.QtWidgets import QApplication
+            except ImportError:
+                from PySide2.QtWidgets import QApplication
+            app = QApplication.instance()
+            if app is not None:
+                for _ in range(15):
+                    app.processEvents()
+                    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+                    if shell is not None and _is_qt_valid(shell):
+                        break
+                    time.sleep(0.01)
+        except Exception:
+            pass
+
+    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
     if prev_tab is not None and not _safe_same_tab(prev_tab, tab):
         if shell is not None and _is_qt_valid(shell):
             _restore_tab_now(prev_tab)
@@ -483,6 +520,183 @@ def ensure_docked_panel_started(desktop=None) -> bool:
 
     shell = getattr(hou.session, 'soul_asset_browser_panel', None)
     return bool(shell is not None and _is_qt_valid(shell))
+
+
+def _expand_houdini_path(raw: str, hou) -> str:
+    if not raw:
+        return ''
+    try:
+        expanded = hou.text.expandString(raw)
+        if expanded:
+            return expanded
+    except Exception:
+        pass
+    import os
+    return os.path.expandvars(raw)
+
+
+def _is_hfs_path(path: str, hou) -> bool:
+    import os
+    if not path:
+        return False
+    hfs = ''
+    try:
+        hfs = hou.getenv('HFS') or ''
+    except Exception:
+        pass
+    if not hfs:
+        hfs = os.environ.get('HFS', '')
+    if not hfs:
+        return False
+    try:
+        norm_p = os.path.normcase(os.path.normpath(path))
+        norm_hfs = os.path.normcase(os.path.normpath(hfs)).rstrip('\\/') + os.sep
+        return norm_p.startswith(norm_hfs)
+    except Exception:
+        return False
+
+
+def _resolve_asset_for_preset_headless(nodes, hou):
+    """Resolve (asset_path, capture_nodes) without requiring an open panel."""
+    import os
+
+    def _check_userdata(cur):
+        try:
+            ud = cur.userData('soul_asset_path')
+        except Exception:
+            ud = None
+        if not ud:
+            return ''
+        exp = _expand_houdini_path(ud, hou)
+        if exp and (os.path.exists(exp) or os.path.exists(os.path.dirname(exp))):
+            return os.path.normpath(exp)
+        return ''
+
+    def _check_hda(cur):
+        try:
+            defn = cur.type().definition()
+            lib_path = defn.libraryFilePath() if defn is not None else ''
+        except Exception:
+            lib_path = ''
+        if not lib_path or lib_path == 'Embedded':
+            return ''
+        exp = _expand_houdini_path(lib_path, hou)
+        if exp and os.path.exists(exp) and not _is_hfs_path(exp, hou):
+            return os.path.normpath(exp)
+        return ''
+
+    # 1. Selected nodes directly (direct soul_asset_path, then direct HDA)
+    for n in nodes:
+        p = _check_userdata(n)
+        if p:
+            return p, nodes
+    for n in nodes:
+        p = _check_hda(n)
+        if p:
+            return p, nodes
+
+    # 2. Ancestor containers
+    for n in nodes:
+        try:
+            cur = n.parent()
+        except Exception:
+            cur = None
+        while cur is not None:
+            p = _check_userdata(cur) or _check_hda(cur)
+            if p:
+                return p, [cur]
+            try:
+                cur = cur.parent()
+            except Exception:
+                break
+
+    return '', nodes
+
+
+def save_preset_from_opmenu(node=None) -> bool:
+    """Save a preset via OPmenu, warming up a docked panel or running headlessly."""
+    import os
+    import hou
+
+    panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+    if panel is None or not _is_qt_valid(panel):
+        try:
+            ensure_docked_panel_started()
+        except Exception:
+            pass
+        panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+
+    if panel is not None and _is_qt_valid(panel):
+        panel.save_preset(node=node)
+        return True
+
+    # Headless fallback when no SoulAssetBrowser panel is open/docked.
+    if node is not None:
+        if isinstance(node, (list, tuple, set)):
+            nodes = [n for n in node if n is not None]
+        else:
+            nodes = [node]
+    else:
+        nodes = list(hou.selectedNodes())
+
+    if not nodes:
+        hou.ui.displayMessage(
+            'Select a node or network first to save a preset.',
+            severity=hou.severityType.Warning,
+        )
+        return False
+
+    asset_path, capture_nodes = _resolve_asset_for_preset_headless(nodes, hou)
+    if not asset_path:
+        hou.ui.displayMessage(
+            'This node/network is not saved in your library yet.\n\n'
+            'Open SoulAssetLib to save it to a library first.',
+            severity=hou.severityType.Warning,
+            title='Save Preset [Soul]',
+        )
+        return False
+
+    from soul_pipeline import material_presets
+
+    existing_presets = material_presets.list_asset_presets(asset_path)
+    default_preset_name = f'Preset {len(existing_presets) + 1}'
+    button, name = hou.ui.readInput(
+        'Preset version name:',
+        buttons=('Save', 'Cancel'),
+        title='Save Preset [Soul]',
+        initial_contents=default_preset_name,
+    )
+    if button != 0:
+        return False
+    name = (name or '').strip()
+    if not name or name.lower() == 'default':
+        hou.ui.displayMessage(
+            "Enter a valid preset name (cannot be empty or 'Default').",
+            severity=hou.severityType.Warning,
+        )
+        return False
+
+    try:
+        is_update = any(
+            str(p.get('name', '')).strip().lower() == name.lower()
+            for p in existing_presets
+        )
+        preset_data = material_presets.capture_for_asset(capture_nodes, name)
+        material_presets.save_asset_preset(asset_path, preset_data)
+        base = os.path.basename(asset_path)
+        msg = (
+            f"Updated preset '{name}' for {base}."
+            if is_update
+            else f"Saved preset '{name}' for {base}."
+        )
+        hou.ui.setStatusMessage(msg, severity=hou.severityType.Message)
+        return True
+    except Exception as exc:
+        hou.ui.displayMessage(
+            f'Failed to save preset:\n{exc}',
+            severity=hou.severityType.Error,
+        )
+        return False
 
 
 def schedule_startup_panel_init() -> None:

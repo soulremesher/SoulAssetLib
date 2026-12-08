@@ -49,22 +49,8 @@ else:
         <scriptItem id="soul_save_preset">
             <label>Save Preset [Soul]...</label>
             <scriptCode><![CDATA[
-import hou
-panel = getattr(hou.session, 'soul_asset_browser_panel', None)
-if panel is None:
-    try:
-        from soul_asset_browser.pane_toggle import ensure_docked_panel_started
-        ensure_docked_panel_started()
-    except Exception:
-        pass
-    panel = getattr(hou.session, 'soul_asset_browser_panel', None)
-if panel is None:
-    hou.ui.displayMessage(
-        'Soul Asset Browser is not open.\nOpen the panel first, then try again.',
-        severity=hou.severityType.Warning,
-    )
-else:
-    panel.save_preset(node=kwargs.get('node'))
+from soul_asset_browser.pane_toggle import save_preset_from_opmenu
+save_preset_from_opmenu(node=kwargs.get('node'))
             ]]></scriptCode>
         </scriptItem>
     </menu>
