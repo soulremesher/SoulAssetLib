@@ -8157,15 +8157,39 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
                     lib_path = defn.libraryFilePath() if defn is not None else ''
                 except Exception:
                     lib_path = ''
-                if lib_path and lib_path != 'Embedded' and os.path.isfile(lib_path):
-                    norm_hda = os.path.normpath(lib_path)
-                    # Check if HDA matches a library entry or sits inside a user lib
-                    for entry in getattr(self, '_all_entries', ()):
-                        ef = (entry.metadata or {}).get('file', '')
-                        if ef and os.path.normpath(ef).lower() == norm_hda.lower():
+                if lib_path and lib_path != 'Embedded':
+                    try:
+                        expanded_hda = self._expand_path(lib_path) or lib_path
+                    except Exception:
+                        expanded_hda = lib_path
+                    if expanded_hda and os.path.exists(expanded_hda):
+                        norm_hda = os.path.normpath(expanded_hda)
+                        hda_nc = os.path.normcase(norm_hda)
+                        try:
+                            hda_real = os.path.normcase(os.path.realpath(norm_hda))
+                        except Exception:
+                            hda_real = hda_nc
+                        # Check if HDA matches a library entry or sits inside a user lib
+                        for entry in (*getattr(self, '_all_entries', ()), *getattr(self, '_all_entries_flat', ())):
+                            ef = (entry.metadata or {}).get('file', '')
+                            if not ef:
+                                continue
+                            try:
+                                ef_exp = self._expand_path(ef) or ef
+                            except Exception:
+                                ef_exp = ef
+                            ef_norm = os.path.normpath(ef_exp)
+                            ef_nc = os.path.normcase(ef_norm)
+                            if ef_nc == hda_nc:
+                                return ef_norm, ([cur] if cur is not n else nodes)
+                            try:
+                                ef_real = os.path.normcase(os.path.realpath(ef_norm))
+                            except Exception:
+                                ef_real = ef_nc
+                            if ef_real == hda_real:
+                                return ef_norm, ([cur] if cur is not n else nodes)
+                        if self._is_user_lib_path(norm_hda):
                             return norm_hda, ([cur] if cur is not n else nodes)
-                    if self._is_user_lib_path(norm_hda):
-                        return norm_hda, ([cur] if cur is not n else nodes)
                 try:
                     cur = cur.parent()
                 except Exception:

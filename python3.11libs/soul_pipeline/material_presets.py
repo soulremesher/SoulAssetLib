@@ -14,6 +14,23 @@ def _kind(parm):
     return parm.parmTemplate().type().name()
 
 
+def _parent_multiparm(parm):
+    is_mp = getattr(parm, 'isMultiParmInstance', None)
+    if callable(is_mp):
+        try:
+            if not is_mp():
+                return None
+        except Exception:
+            pass
+    parent_fn = getattr(parm, 'parentMultiParm', None)
+    if not callable(parent_fn):
+        return None
+    try:
+        return parent_fn()
+    except Exception:
+        return None
+
+
 def _value(parm):
     kind = _kind(parm)
     if kind == 'Ramp':
@@ -34,10 +51,18 @@ def capture(node, label, names=None):
     for parm in node.parms():
         if names is not None and parm.name() not in names:
             continue
-        parent = getattr(parm, 'parentMultiParm', lambda: None)()
-        if parent is not None and _kind(parent) == 'Ramp':
+        parent = _parent_multiparm(parm)
+        if parent is not None:
+            try:
+                if _kind(parent) == 'Ramp':
+                    continue
+            except Exception:
+                pass
+        try:
+            kind = _kind(parm)
+        except Exception:
+            skipped.append(parm.name())
             continue
-        kind = _kind(parm)
         if kind not in KINDS:
             skipped.append(parm.name())
             continue
@@ -194,10 +219,18 @@ def _capture_node_parms_dict(node):
     """Capture all supported parameters on *node* without raising if empty."""
     parameters, skipped = {}, []
     for parm in getattr(node, 'parms', lambda: ())():
-        parent = getattr(parm, 'parentMultiParm', lambda: None)()
-        if parent is not None and _kind(parent) == 'Ramp':
+        parent = _parent_multiparm(parm)
+        if parent is not None:
+            try:
+                if _kind(parent) == 'Ramp':
+                    continue
+            except Exception:
+                pass
+        try:
+            kind = _kind(parm)
+        except Exception:
+            skipped.append(parm.name())
             continue
-        kind = _kind(parm)
         if kind not in KINDS:
             skipped.append(parm.name())
             continue

@@ -316,6 +316,94 @@ class MaterialPresetsWorkflowTests(unittest.TestCase):
         entries = [e for e in provider.scan() if e.asset_type != 'folder']
         self.assertEqual(entries, [])
 
+    def test_capture_handles_houdini_parent_multiparm_exception_and_skips_ramp_children(self):
+        class _HoudiniStyleParm(MockParm):
+            def __init__(self, name, value, kind='Float', parent_ramp=None):
+                super().__init__(name, value, kind=kind)
+                self._parent_ramp = parent_ramp
+
+            def isMultiParmInstance(self):
+                return self._parent_ramp is not None
+
+            def parentMultiParm(self):
+                if self._parent_ramp is None:
+                    raise RuntimeError('This parameter is not a multiparm instance.')
+                return self._parent_ramp
+
+        ramp_parent = _HoudiniStyleParm('falloff', {'basis': ['Linear'], 'keys': [0.0], 'values': [1.0]}, kind='Ramp')
+        ramp_child = _HoudiniStyleParm('falloff1pos', 0.0, kind='Float', parent_ramp=ramp_parent)
+        scale_parm = _HoudiniStyleParm('scale', 2.5, kind='Float')
+        hda_node = MockNode('my_hda1', 'MyHDA', [scale_parm, ramp_child])
+
+        captured = material_presets.capture(hda_node, 'Look A')
+        self.assertIn('scale', captured['parameters'])
+        self.assertNotIn('falloff1pos', captured['parameters'])
+
+        asset_captured = material_presets.capture_for_asset([hda_node], 'Look B')
+        self.assertIn('scale', asset_captured['parameters'])
+        self.assertNotIn('falloff1pos', asset_captured['parameters'])
+
+    def test_resolve_asset_for_preset_supports_file_and_expanded_dir_hdas(self):
+        from soul_asset_browser.main_panel import _BrowserContent
+
+        file_hda = Path(self.tmp_dir) / 'Packed.hda'
+        file_hda.write_text('hda', encoding='utf-8')
+        dir_hda = Path(self.tmp_dir) / 'Expanded.hda'
+        dir_hda.mkdir()
+        (dir_hda / 'Sop_1Expanded').mkdir()
+
+        def _make_hda_node(lib_path):
+            n = MockNode('hda_inst', 'CustomHDA', [MockParm('scale', 1.0)])
+            n.userData = lambda _k: None
+            defn = types.SimpleNamespace(libraryFilePath=lambda: lib_path)
+            n.type = lambda: types.SimpleNamespace(
+                name=lambda: 'CustomHDA',
+                category=lambda: types.SimpleNamespace(name=lambda: 'Sop'),
+                definition=lambda: defn,
+            )
+            return n
+
+        fake_panel = types.SimpleNamespace(
+            _all_entries=[
+                AssetEntry(
+                    name='Packed',
+                    folder_path=str(file_hda.parent),
+                    asset_type='node_tree',
+                    metadata={'file': str(file_hda).replace('\\', '/'), 'hda_library': True},
+                ),
+            ],
+            _all_entries_flat=[
+                AssetEntry(
+                    name='Expanded',
+                    folder_path=str(dir_hda.parent),
+                    asset_type='node_tree',
+                    metadata={'file': str(dir_hda).replace('\\', '/'), 'hda_library': True},
+                ),
+            ],
+            _expand_path=lambda p: p,
+            _is_user_lib_path=lambda _p: False,
+        )
+
+        # Packed file HDA matches _all_entries even with mixed slash style
+        packed_node = _make_hda_node(str(file_hda))
+        path1, nodes1 = _BrowserContent._resolve_asset_for_preset(fake_panel, [packed_node])
+        self.assertEqual(os.path.normpath(path1), os.path.normpath(str(file_hda)))
+        self.assertEqual(nodes1, [packed_node])
+
+        # Expanded HDA directory matches _all_entries_flat
+        expanded_node = _make_hda_node(str(dir_hda))
+        path2, nodes2 = _BrowserContent._resolve_asset_for_preset(fake_panel, [expanded_node])
+        self.assertEqual(os.path.normpath(path2), os.path.normpath(str(dir_hda)))
+        self.assertEqual(nodes2, [expanded_node])
+
+        # Unlisted expanded HDA inside user library resolves via _is_user_lib_path
+        fake_panel._all_entries = []
+        fake_panel._all_entries_flat = []
+        fake_panel._is_user_lib_path = lambda _p: True
+        path3, nodes3 = _BrowserContent._resolve_asset_for_preset(fake_panel, [expanded_node])
+        self.assertEqual(os.path.normpath(path3), os.path.normpath(str(dir_hda)))
+        self.assertEqual(nodes3, [expanded_node])
+
 
 if __name__ == '__main__':
     unittest.main()
