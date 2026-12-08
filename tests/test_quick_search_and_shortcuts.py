@@ -324,6 +324,75 @@ class PaneToggleTests(unittest.TestCase):
             self.assertFalse(pane_toggle.toggle_asset_browser())
             self.assertIs(pane.currentTab(), parm_tab)
 
+    def test_ensure_docked_panel_started_activates_and_restores_prev_tab(self):
+        import hou
+        pane = _MockPane(101)
+        parm_tab = _MockTab(hou.paneTabType.Parm, 'parm1', pane=pane)
+        browser_tab = _MockTab(hou.paneTabType.PythonPanel, 'sal1', iface_name='SoulAssetBrowser', pane=pane)
+        pane._tabs = [parm_tab, browser_tab]
+        pane._current = parm_tab
+
+        created_panel = SimpleNamespace(name='created')
+
+        def _activate_browser():
+            browser_tab.activated_count += 1
+            pane._current = browser_tab
+            hou.session.soul_asset_browser_panel = created_panel
+
+        browser_tab.setIsCurrentTab = _activate_browser
+
+        desktop = SimpleNamespace(
+            paneTabs=lambda: pane._tabs,
+            floatingPanels=lambda: [],
+        )
+        old_panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+        hou.session.soul_asset_browser_panel = None
+        try:
+            with patch.object(hou, 'isUIAvailable', return_value=True), \
+                 patch.object(hou.ui, 'curDesktop', return_value=desktop):
+                ok = pane_toggle.ensure_docked_panel_started(desktop)
+            self.assertTrue(ok)
+            self.assertEqual(browser_tab.activated_count, 1)
+            self.assertIs(pane.currentTab(), parm_tab)
+            self.assertIs(hou.session.soul_asset_browser_panel, created_panel)
+            self.assertEqual(pane_toggle._PREV_TAB_BY_PANE, {})
+        finally:
+            hou.session.soul_asset_browser_panel = old_panel
+
+    def test_ensure_docked_panel_started_noop_when_already_started_or_missing(self):
+        import hou
+        pane = _MockPane(102)
+        parm_tab = _MockTab(hou.paneTabType.Parm, 'parm1', pane=pane)
+        browser_tab = _MockTab(hou.paneTabType.PythonPanel, 'sal1', iface_name='SoulAssetBrowser', pane=pane)
+        pane._tabs = [parm_tab, browser_tab]
+        pane._current = parm_tab
+
+        desktop_with_tab = SimpleNamespace(
+            paneTabs=lambda: pane._tabs,
+            floatingPanels=lambda: [],
+        )
+        desktop_empty = SimpleNamespace(
+            paneTabs=lambda: [parm_tab],
+            floatingPanels=lambda: [],
+            createFloatingPanel=MagicMock(),
+        )
+        old_panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+        try:
+            # Already started: should not touch tabs
+            hou.session.soul_asset_browser_panel = SimpleNamespace(name='already')
+            with patch.object(hou, 'isUIAvailable', return_value=True):
+                self.assertTrue(pane_toggle.ensure_docked_panel_started(desktop_with_tab))
+            self.assertEqual(browser_tab.activated_count, 0)
+            self.assertIs(pane.currentTab(), parm_tab)
+
+            # Missing docked tab: returns False and never creates a floating panel
+            hou.session.soul_asset_browser_panel = None
+            with patch.object(hou, 'isUIAvailable', return_value=True):
+                self.assertFalse(pane_toggle.ensure_docked_panel_started(desktop_empty))
+            desktop_empty.createFloatingPanel.assert_not_called()
+        finally:
+            hou.session.soul_asset_browser_panel = old_panel
+
 
 def _make_entry(name, asset_type='model', lib_name='StudioLib', folder='Props/Wood', tags=()):
     lib = SimpleNamespace(name=lib_name, root='F:/Assets')
@@ -505,6 +574,84 @@ class QuickSearchTests(unittest.TestCase):
             self.assertIsNone(quick_search._get_icon_cache('b'))
             self.assertEqual(quick_search._get_icon_cache('a'), 'icon_a')
             self.assertEqual(quick_search._get_icon_cache('d'), 'icon_d')
+
+    def test_variants_for_entry_hdri_pbr_vars_and_usd_vars(self):
+        # Single-variant entries yield no child options
+        single = _make_entry('Single_Model', 'model')
+        self.assertEqual(quick_search.variants_for_entry(single, include_presets=False), [])
+
+        # Multi-version HDRI
+        hdri = _make_entry('Studio_Soft', 'hdri')
+        hdri.metadata = {
+            'file': 'F:/Assets/4k.exr',
+            'selected_resolution': '4K EXR',
+            'hdri_versions': [
+                {'label': '4K EXR', 'resolution': '4K', 'file': 'F:/Assets/4k.exr', 'preview': 'F:/Assets/4k.png'},
+                {'label': '8K EXR', 'resolution': '8K', 'file': 'F:/Assets/8k.exr', 'preview': 'F:/Assets/8k.png'},
+            ],
+        }
+        hdri_opts = quick_search.variants_for_entry(hdri, include_presets=False)
+        self.assertEqual([o.label for o in hdri_opts], ['4K EXR', '8K EXR'])
+        self.assertEqual(hdri_opts[1].entry.metadata['selected_resolution'], '8K EXR')
+        self.assertEqual(hdri_opts[1].entry.metadata['file'], 'F:/Assets/8k.exr')
+        self.assertEqual(hdri.metadata['selected_resolution'], '4K EXR')  # parent unmutated
+
+        # Multi-resolution PBR
+        pbr = _make_entry('Cobble_Stone', 'pbr')
+        pbr.metadata = {
+            'resolutions': ['4K', '2K'],
+            'channels': {'basecolor': {'4K': 'F:/Assets/bc_4k.png', '2K': 'F:/Assets/bc_2k.png'}},
+        }
+        pbr_opts = quick_search.variants_for_entry(pbr, include_presets=False)
+        self.assertEqual([o.label for o in pbr_opts], ['4K', '2K'])
+        self.assertEqual(pbr_opts[1].entry.metadata['selected_resolution'], '2K')
+        self.assertEqual(pbr_opts[1].preview_path, 'F:/Assets/bc_2k.png')
+        self.assertNotIn('selected_resolution', pbr.metadata)
+
+        # FBX plant/model vars
+        plant = _make_entry('Fern_Pack', 'plant')
+        plant.metadata = {
+            'vars': [
+                {'var': 'A', 'lods': [{'lod': 0, 'fbx': 'F:/Assets/fern_a.fbx'}]},
+                {'var': 'B', 'lods': [{'lod': 0, 'fbx': 'F:/Assets/fern_b.fbx'}]},
+            ],
+        }
+        var_opts = quick_search.variants_for_entry(plant, include_presets=False)
+        self.assertEqual([o.label for o in var_opts], ['Var A', 'Var B'])
+        self.assertEqual(len(var_opts[1].entry.metadata['vars']), 1)
+        self.assertEqual(var_opts[1].entry.metadata['vars'][0]['var'], 'B')
+        self.assertEqual(len(plant.metadata['vars']), 2)
+
+        # USD plant usd_vars
+        usd_plant = _make_entry('Pine_USD', 'plant')
+        usd_plant.metadata = {
+            'usd_vars': [
+                {'var': '01', 'file': 'F:/Assets/pine_01.usd'},
+                {'var': '02', 'file': 'F:/Assets/pine_02.usd'},
+            ],
+        }
+        usd_opts = quick_search.variants_for_entry(usd_plant, include_presets=False)
+        self.assertEqual([o.label for o in usd_opts], ['Var 01', 'Var 02'])
+        self.assertEqual(usd_opts[0].entry.metadata['usd_vars'], [{'var': '01', 'file': 'F:/Assets/pine_01.usd'}])
+        self.assertEqual(len(usd_plant.metadata['usd_vars']), 2)
+
+    def test_expand_results_with_variants_orders_children_under_parent(self):
+        single = _make_entry('Oak_Single', 'model')
+        pbr = _make_entry('Oak_Bark', 'pbr')
+        pbr.metadata = {
+            'resolutions': ['4K', '2K'],
+            'channels': {'basecolor': {'4K': 'F:/Assets/bark_4k.png', '2K': 'F:/Assets/bark_2k.png'}},
+        }
+        idx = quick_search.SearchIndex([single, pbr])
+        matches = idx.search('oak')
+        rows = quick_search.expand_results_with_variants(matches, idx, include_presets=False)
+
+        self.assertEqual([r.title for r in rows], ['Oak_Bark', '4K', '2K', 'Oak_Single'])
+        self.assertEqual([r.is_variant for r in rows], [False, True, True, False])
+        self.assertIs(rows[1].parent_entry, pbr)
+        self.assertIs(rows[2].parent_entry, pbr)
+        self.assertIsNone(rows[0].parent_entry)
+        self.assertIsNone(rows[3].parent_entry)
 
 
 if __name__ == '__main__':

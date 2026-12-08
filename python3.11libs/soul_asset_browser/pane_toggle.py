@@ -14,12 +14,16 @@ _PREV_TAB_BY_PANE = {}
 _CACHED_BROWSER_TAB = None
 _CACHED_DESKTOP_KEY = None
 
+_STARTUP_PANEL_RETRIES = 0
+_MAX_STARTUP_PANEL_RETRIES = 20
+
 
 def clear_toggle_cache() -> None:
     """Clear cached browser tab and previous-tab history (useful in tests/reloads)."""
-    global _CACHED_BROWSER_TAB, _CACHED_DESKTOP_KEY
+    global _CACHED_BROWSER_TAB, _CACHED_DESKTOP_KEY, _STARTUP_PANEL_RETRIES
     _CACHED_BROWSER_TAB = None
     _CACHED_DESKTOP_KEY = None
+    _STARTUP_PANEL_RETRIES = 0
     _PREV_TAB_BY_PANE.clear()
 
 
@@ -407,3 +411,119 @@ def focus_asset_browser(search_text: Optional[str] = None) -> bool:
         tab.setIsCurrentTab()
     _switch_to_browse_subtab(search_text=search_text or None, focus_search=bool(search_text))
     return True
+
+
+def _restore_tab_now(prev_tab) -> None:
+    try:
+        prev_tab.setIsCurrentTab()
+    except Exception:
+        pass
+
+
+def ensure_docked_panel_started(desktop=None) -> bool:
+    """Initialize a docked SoulAssetBrowser panel even when its tab is not in focus.
+
+    Houdini defers calling a Python Panel's onCreateInterface() until the tab
+    becomes current for the first time. When docked behind another tab on
+    startup, this briefly activates the docked tab (if needed) to construct
+    AssetBrowserPanel and start its background library scan, then immediately
+    restores the previously active tab without touching _PREV_TAB_BY_PANE.
+    Never spawns a floating panel.
+    """
+    import hou
+
+    if hasattr(hou, 'isUIAvailable') and not hou.isUIAvailable():
+        return False
+
+    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+    if shell is not None and _is_qt_valid(shell):
+        return True
+
+    tab = find_asset_browser_tab(desktop)
+    if tab is None:
+        return False
+
+    root_fn = getattr(tab, 'activeInterfaceRootWidget', None)
+    if callable(root_fn):
+        try:
+            root_fn()
+        except Exception:
+            pass
+        shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+        if shell is not None and _is_qt_valid(shell):
+            return True
+
+    try:
+        pane = tab.pane()
+    except Exception:
+        pane = None
+    try:
+        prev_tab = pane.currentTab() if pane is not None else None
+    except Exception:
+        prev_tab = None
+
+    try:
+        tab.setIsCurrentTab()
+    except Exception:
+        pass
+
+    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+    if prev_tab is not None and not _safe_same_tab(prev_tab, tab):
+        if shell is not None and _is_qt_valid(shell):
+            _restore_tab_now(prev_tab)
+        else:
+            try:
+                try:
+                    from PySide6.QtCore import QTimer
+                except ImportError:
+                    from PySide2.QtCore import QTimer
+                QTimer.singleShot(0, lambda t=prev_tab: _restore_tab_now(t))
+            except Exception:
+                _restore_tab_now(prev_tab)
+
+    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+    return bool(shell is not None and _is_qt_valid(shell))
+
+
+def schedule_startup_panel_init() -> None:
+    """Warm up a docked SoulAssetBrowser tab at startup, retrying until desktop is ready."""
+    global _STARTUP_PANEL_RETRIES
+    try:
+        import hou
+        if not hou.isUIAvailable():
+            return
+    except Exception:
+        return
+
+    try:
+        try:
+            from PySide6.QtCore import QTimer
+            from PySide6.QtWidgets import QApplication
+        except ImportError:
+            from PySide2.QtCore import QTimer
+            from PySide2.QtWidgets import QApplication
+    except Exception:
+        return
+
+    app = QApplication.instance()
+    desktop = hou.ui.curDesktop() if hasattr(hou, 'ui') and hasattr(hou.ui, 'curDesktop') else None
+    ready = False
+    if app is not None and desktop is not None:
+        try:
+            desktop.paneTabs()
+            ready = True
+        except Exception:
+            ready = False
+
+    if ready:
+        _STARTUP_PANEL_RETRIES = 0
+        ensure_docked_panel_started(desktop)
+        return
+
+    if _STARTUP_PANEL_RETRIES >= _MAX_STARTUP_PANEL_RETRIES:
+        return
+    _STARTUP_PANEL_RETRIES += 1
+    try:
+        QTimer.singleShot(500, schedule_startup_panel_init)
+    except Exception:
+        pass

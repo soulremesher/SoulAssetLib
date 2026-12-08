@@ -2576,8 +2576,10 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             self._initial_layout_done = True
             QTimer.singleShot(0, self._apply_initial_splitter_sizes)
             if self._should_prompt_ondemand():
-                QTimer.singleShot(0, self._prompt_ondemand_optin)
+                QTimer.singleShot(0, self._maybe_prompt_ondemand_optin)
         else:
+            if getattr(self, '_ondemand_prompt_deferred', False):
+                QTimer.singleShot(0, self._maybe_prompt_ondemand_optin)
             if getattr(self, '_splitter_fit_provisional', False):
                 # Reopened still compressed; the provisional gate (cleared by a manual drag) keeps this off a user-set layout.
                 QTimer.singleShot(0, self._maybe_rearm_splitter_fit)
@@ -4259,6 +4261,13 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         if _ondemand_cache_allowed():
             return False
         return any(lib.get('synced_cache_mode') for lib in self._user_libs)
+
+    def _maybe_prompt_ondemand_optin(self):
+        if not self.isVisible():
+            self._ondemand_prompt_deferred = True
+            return
+        self._ondemand_prompt_deferred = False
+        self._prompt_ondemand_optin()
 
     def _prompt_ondemand_optin(self):
         if not self._should_prompt_ondemand():

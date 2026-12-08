@@ -16,3 +16,9 @@ try:
     _soul_install_shortcuts()
 except Exception:
     pass
+
+try:
+    from soul_asset_browser.pane_toggle import schedule_startup_panel_init as _soul_init_docked_panel
+    _soul_init_docked_panel()
+except Exception:
+    pass

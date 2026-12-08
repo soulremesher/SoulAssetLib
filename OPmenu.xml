@@ -8,6 +8,13 @@
 import hou
 panel = getattr(hou.session, 'soul_asset_browser_panel', None)
 if panel is None:
+    try:
+        from soul_asset_browser.pane_toggle import ensure_docked_panel_started
+        ensure_docked_panel_started()
+    except Exception:
+        pass
+    panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+if panel is None:
     hou.ui.displayMessage(
         'Soul Asset Browser is not open.\nOpen the panel first, then try again.',
         severity=hou.severityType.Warning,
@@ -23,6 +30,13 @@ else:
 import hou
 panel = getattr(hou.session, 'soul_asset_browser_panel', None)
 if panel is None:
+    try:
+        from soul_asset_browser.pane_toggle import ensure_docked_panel_started
+        ensure_docked_panel_started()
+    except Exception:
+        pass
+    panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+if panel is None:
     hou.ui.displayMessage(
         'Soul Asset Browser is not open.\nOpen the panel first, then try again.',
         severity=hou.severityType.Warning,
@@ -37,6 +51,13 @@ else:
             <scriptCode><![CDATA[
 import hou
 panel = getattr(hou.session, 'soul_asset_browser_panel', None)
+if panel is None:
+    try:
+        from soul_asset_browser.pane_toggle import ensure_docked_panel_started
+        ensure_docked_panel_started()
+    except Exception:
+        pass
+    panel = getattr(hou.session, 'soul_asset_browser_panel', None)
 if panel is None:
     hou.ui.displayMessage(
         'Soul Asset Browser is not open.\nOpen the panel first, then try again.',

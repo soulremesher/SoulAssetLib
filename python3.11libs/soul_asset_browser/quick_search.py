@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+import copy
 from dataclasses import dataclass
 import heapq
 import json
@@ -498,6 +499,195 @@ def search_entries(
     )
 
 
+@dataclass(frozen=True)
+class VariantOption:
+    label: str
+    subtitle: str
+    entry: object
+    preview_path: str = ''
+    kind: str = ''
+
+
+@dataclass(frozen=True)
+class SearchResultRow:
+    entry: object
+    title: str
+    subtitle: str
+    preview_path: str = ''
+    is_variant: bool = False
+    parent_entry: object = None
+
+
+def _clone_entry_with_metadata(entry, updates: dict):
+    clone = copy.copy(entry)
+    meta = dict(getattr(entry, 'metadata', None) or {})
+    meta.update(updates)
+    clone.metadata = meta
+    return clone
+
+
+def _pbr_preview_for_resolution(channels: dict, res_lbl: str, fallback: str) -> str:
+    if isinstance(channels, dict):
+        first_p = ''
+        for ch, rmap in channels.items():
+            if not isinstance(rmap, dict) or res_lbl not in rmap:
+                continue
+            p = rmap[res_lbl]
+            if not first_p and p:
+                first_p = p
+            if str(ch).lower() in ('basecolor', 'albedo', 'diffuse', 'color') and p:
+                return p
+        if first_p:
+            return first_p
+    return fallback
+
+
+def variants_for_entry(
+    entry,
+    *,
+    include_presets: bool = True,
+    preset_cache: Optional[dict] = None,
+) -> List[VariantOption]:
+    """Return selectable child variant options for a multi-variant *entry*."""
+    if entry is None:
+        return []
+    md = getattr(entry, 'metadata', None) or {}
+    atype = (getattr(entry, 'asset_type', '') or '').casefold()
+    base_preview = getattr(entry, 'preview_path', '') or ''
+    options: List[VariantOption] = []
+
+    hdri_versions = md.get('hdri_versions') or ()
+    vars_list = md.get('vars') or ()
+    usd_vars = md.get('usd_vars') or ()
+    resolutions = md.get('resolutions') or ()
+
+    if atype == 'hdri' and len(hdri_versions) >= 2:
+        for i, ver in enumerate(hdri_versions):
+            if not isinstance(ver, dict):
+                continue
+            label = str(ver.get('label') or ver.get('resolution') or f'Version {i + 1}')
+            updates = {'selected_resolution': label}
+            if ver.get('file'):
+                updates['file'] = ver['file']
+            clone = _clone_entry_with_metadata(entry, updates)
+            options.append(VariantOption(
+                label=label,
+                subtitle='HDRI Version',
+                entry=clone,
+                preview_path=ver.get('preview') or base_preview,
+                kind='hdri_version',
+            ))
+    elif len(vars_list) >= 2:
+        for i, var in enumerate(vars_list):
+            if not isinstance(var, dict):
+                continue
+            var_id = var.get('var', i + 1)
+            label = f'Var {var_id}'
+            clone = _clone_entry_with_metadata(entry, {'vars': [var]})
+            options.append(VariantOption(
+                label=label,
+                subtitle='Geometry Variant',
+                entry=clone,
+                preview_path=var.get('preview') or base_preview,
+                kind='var',
+            ))
+    elif len(usd_vars) >= 2:
+        for i, var in enumerate(usd_vars):
+            if not isinstance(var, dict):
+                continue
+            var_id = var.get('var', i + 1)
+            label = f'Var {var_id}'
+            clone = _clone_entry_with_metadata(entry, {'usd_vars': [var]})
+            options.append(VariantOption(
+                label=label,
+                subtitle='USD Variant',
+                entry=clone,
+                preview_path=var.get('preview') or base_preview,
+                kind='usd_var',
+            ))
+    elif atype != 'hdri' and len(resolutions) >= 2 and (md.get('channels') or md.get('mat_channels')):
+        channels = md.get('channels') or {}
+        for res_lbl in resolutions:
+            label = str(res_lbl)
+            clone = _clone_entry_with_metadata(entry, {'selected_resolution': label})
+            preview = _pbr_preview_for_resolution(channels, label, base_preview) if atype == 'pbr' else base_preview
+            options.append(VariantOption(
+                label=label,
+                subtitle='Resolution Variant',
+                entry=clone,
+                preview_path=preview,
+                kind='resolution',
+            ))
+
+    if include_presets and atype not in (
+        'folder', 'palette', 'hdri', 'texture', 'pbr', 'font', 'vector', 'ies', 'audio'
+    ):
+        try:
+            from .asset_loader import preset_key_path
+            from soul_pipeline import material_presets
+
+            key_path = preset_key_path(entry)
+            if key_path:
+                if preset_cache is not None and key_path in preset_cache:
+                    presets = preset_cache[key_path]
+                else:
+                    presets = material_presets.list_asset_presets(key_path)
+                    if preset_cache is not None:
+                        preset_cache[key_path] = presets
+                for p in presets or ():
+                    if not isinstance(p, dict):
+                        continue
+                    pname = str(p.get('name') or '')
+                    if not pname:
+                        continue
+                    clone = _clone_entry_with_metadata(entry, {'selected_preset': pname})
+                    options.append(VariantOption(
+                        label=pname,
+                        subtitle='Preset',
+                        entry=clone,
+                        preview_path=base_preview,
+                        kind='preset',
+                    ))
+        except Exception:
+            pass
+
+    return options
+
+
+def expand_results_with_variants(
+    matches: Sequence,
+    search_index: SearchIndex,
+    *,
+    include_presets: bool = True,
+    preset_cache: Optional[dict] = None,
+) -> List[SearchResultRow]:
+    """Expand matched entries with their selectable child variants right underneath."""
+    rows: List[SearchResultRow] = []
+    for entry in matches or ():
+        rows.append(SearchResultRow(
+            entry=entry,
+            title=getattr(entry, 'name', '') or '',
+            subtitle=search_index.subtitle_for(entry),
+            preview_path=getattr(entry, 'preview_path', '') or '',
+            is_variant=False,
+            parent_entry=None,
+        ))
+        for var_opt in variants_for_entry(
+            entry,
+            include_presets=include_presets,
+            preset_cache=preset_cache,
+        ):
+            rows.append(SearchResultRow(
+                entry=var_opt.entry,
+                title=var_opt.label,
+                subtitle=var_opt.subtitle,
+                preview_path=var_opt.preview_path,
+                is_variant=True,
+                parent_entry=entry,
+            ))
+    return rows
+
+
 def _package_root() -> str:
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -850,18 +1040,20 @@ def show_quick_search() -> None:
 
     try:
         from PySide6.QtCore import Qt, QEvent, QSize, QTimer
-        from PySide6.QtGui import QCursor, QIcon, QImageReader, QPixmap
+        from PySide6.QtGui import QColor, QCursor, QIcon, QImageReader, QPainter, QPen, QPixmap
         from PySide6.QtWidgets import (
             QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit,
-            QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
+            QListWidget, QListWidgetItem, QPushButton, QStyleOptionViewItem,
+            QStyledItemDelegate, QVBoxLayout, QWidget,
         )
         pyside6 = True
     except ImportError:
         from PySide2.QtCore import Qt, QEvent, QSize, QTimer
-        from PySide2.QtGui import QCursor, QIcon, QImageReader, QPixmap
+        from PySide2.QtGui import QColor, QCursor, QIcon, QImageReader, QPainter, QPen, QPixmap
         from PySide2.QtWidgets import (
             QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit,
-            QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
+            QListWidget, QListWidgetItem, QPushButton, QStyleOptionViewItem,
+            QStyledItemDelegate, QVBoxLayout, QWidget,
         )
         pyside6 = False
 
@@ -887,6 +1079,8 @@ def show_quick_search() -> None:
     _PGDOWN = Qt.Key.Key_PageDown if pyside6 else Qt.Key_PageDown
     _CTRL = Qt.KeyboardModifier.ControlModifier if pyside6 else Qt.ControlModifier
     _ROLE_ENTRY = Qt.ItemDataRole.UserRole.value if pyside6 else Qt.UserRole
+    _ROLE_IS_VARIANT = _ROLE_ENTRY + 1
+    _ROLE_IS_LAST_VARIANT = _ROLE_ENTRY + 2
     _NO_SCROLL_H = Qt.ScrollBarPolicy.ScrollBarAlwaysOff if pyside6 else Qt.ScrollBarAlwaysOff
     _HAND = Qt.CursorShape.PointingHandCursor if pyside6 else Qt.PointingHandCursor
     _KEEP_AR = Qt.AspectRatioMode.KeepAspectRatio if pyside6 else Qt.KeepAspectRatio
@@ -902,6 +1096,30 @@ def show_quick_search() -> None:
             pass
         return None
 
+    class _QuickSearchItemDelegate(QStyledItemDelegate):
+        _INDENT = 24
+
+        def paint(self, painter, option, index):
+            if not index.data(_ROLE_IS_VARIANT):
+                super().paint(painter, option, index)
+                return
+
+            r = option.rect
+            cx = r.left() + 12
+            cy = r.center().y()
+            is_last = bool(index.data(_ROLE_IS_LAST_VARIANT))
+
+            painter.save()
+            painter.setPen(QPen(QColor(theme.border_strong), 1))
+            painter.drawLine(cx, r.top(), cx, cy if is_last else r.bottom())
+            painter.drawLine(cx, cy, r.left() + self._INDENT - 4, cy)
+            painter.restore()
+
+            opt = QStyleOptionViewItem(option)
+            opt.rect = option.rect.adjusted(self._INDENT, 0, 0, 0)
+            opt.decorationSize = QSize(22, 22)
+            super().paint(painter, opt, index)
+
     class QuickSearchDialog(QDialog):
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -910,6 +1128,7 @@ def show_quick_search() -> None:
             self._pending_query: Optional[str] = None
             self._icon_queue: queue.SimpleQueue = queue.SimpleQueue()
             self._inflight_icons = 0
+            self._preset_cache: dict = {}
 
             self.setWindowFlags(_POPUP | _FRAMELESS)
             self.setObjectName('SoulQuickSearchPopup')
@@ -986,7 +1205,8 @@ def show_quick_search() -> None:
             self._list.setObjectName('QuickSearchList')
             self._list.setHorizontalScrollBarPolicy(_NO_SCROLL_H)
             self._list.setIconSize(QSize(32, 32))
-            self._list.setUniformItemSizes(True)
+            self._list.setUniformItemSizes(False)
+            self._list.setItemDelegate(_QuickSearchItemDelegate(self._list))
             self._list.itemClicked.connect(self._activate_item)
             root.addWidget(self._list, 1)
 
@@ -1050,6 +1270,12 @@ def show_quick_search() -> None:
                 favorites=favorites,
                 limit=30,
             )
+            rows = expand_results_with_variants(
+                matches,
+                search_index,
+                include_presets=True,
+                preset_cache=self._preset_cache,
+            )
             if not search_index:
                 self._count_lbl.setText('No cached assets')
             else:
@@ -1059,8 +1285,9 @@ def show_quick_search() -> None:
             self._list.setUpdatesEnabled(False)
             try:
                 self._list.clear()
-                for row_idx, entry in enumerate(matches):
-                    pp = getattr(entry, 'preview_path', '') or ''
+                total_rows = len(rows)
+                for row_idx, row in enumerate(rows):
+                    pp = row.preview_path or ''
                     icon = _get_icon_cache(pp) if pp else None
                     if icon is None:
                         icon = _EMPTY_ICON
@@ -1068,10 +1295,15 @@ def show_quick_search() -> None:
                             pending.append((row_idx, pp))
                     item = QListWidgetItem(
                         icon,
-                        f'{entry.name}\n{search_index.subtitle_for(entry)}',
+                        f'{row.title}\n{row.subtitle}',
                     )
-                    item.setSizeHint(QSize(0, 44))
-                    item.setData(_ROLE_ENTRY, entry)
+                    item.setSizeHint(QSize(0, 36 if row.is_variant else 44))
+                    item.setData(_ROLE_ENTRY, row.entry)
+                    item.setData(_ROLE_IS_VARIANT, row.is_variant)
+                    is_last = row.is_variant and (
+                        row_idx + 1 >= total_rows or not rows[row_idx + 1].is_variant
+                    )
+                    item.setData(_ROLE_IS_LAST_VARIANT, is_last)
                     self._list.addItem(item)
 
                 if self._list.count() > 0:
