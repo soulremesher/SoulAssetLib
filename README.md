@@ -35,7 +35,7 @@
 - **Poly Haven Direct Downloads**: Download HDRIs (`.exr`/`.hdr`), texture maps, and models directly into any selected writable library root without extra addon-forced asset/resolution nesting (see [docs/POLYHAVEN.md](docs/POLYHAVEN.md)).
 - **Persistent Asset Identity & Tagging**: SQLite-backed tag indexing (`asset_tags.sqlite3`), search/type/tag filters, and stable asset identity tracking across revisions.
 - **Live Filesystem Watching**: Debounced directory watchers keep asset trees and flat views synchronized in place without blocking the UI thread.
-- **Houdini-Adaptive UI Styling**: Automatically derives UI colors and painter tokens from the active SideFX Houdini theme and palette.
+- **Houdini-Adaptive UI Styling**: Follows SoulStory's `DESIGN.MD` v2.0 visual rules—a 4-tier surface ramp with subtle top-edge highlights, full-pill buttons/tabs/chips/nav rows, high-contrast inverted CTA pills (such as **Open in Browser** in Quick Search), generous rounded cards/popups, and WCAG AA contrast—while dynamically deriving every color and painter token from the active SideFX Houdini `QPalette` and Pluto highlight.
 
 ### Quick-Search Palette, Smart Tab Toggle & Custom Shortcuts
 - **Quick-Search Assets (`Alt+S`)**: FX-Console-style popup at the cursor that searches across asset names, tags, folders, and libraries (reading live panel entries or cached scans on startup).
