@@ -53,6 +53,8 @@ class Theme:
     surface_canvas:   str = '#1c1e24'   # deepest well (grid, thumbnail framing, tree inset pills)
     surface_panel:    str = '#24272f'   # panel & card body
     surface_elevated: str = '#2c303a'   # interactive hover & elevated buttons
+    surface_hover:    str = '#343945'   # elevated hover surface
+    surface_top_edge: str = 'rgba(255, 255, 255, 20)'  # subtle top-edge light catch
     bg_sunken:     str = '#222'
     border_subtle: str = 'rgba(255, 255, 255, 24)'
     border_strong: str = 'rgba(255, 255, 255, 48)'
@@ -60,6 +62,9 @@ class Theme:
     card_bg:        str = 'rgba(0, 0, 0, 14)'
     card_bg_inset:  str = 'rgba(0, 0, 0, 28)'
     section_border: str = 'rgba(255, 255, 255, 24)'
+    contrast_pill_bg:    str = '#f2f4f8'
+    contrast_pill_fg:    str = '#111318'
+    contrast_pill_hover: str = '#dcdde2'
 
     # ------------------------------------------------------------------
     # Browse-area surface slots (theming) — None = use Houdini's native
@@ -114,10 +119,12 @@ class Theme:
     # ------------------------------------------------------------------
     # Shape
     # ------------------------------------------------------------------
-    radius_sm:     str = '6px'
-    radius_md:     str = '8px'
-    radius_lg:     str = '10px'
-    border_radius: str = '8px'   # interactive control corners
+    radius_sm:     str = '8px'
+    radius_md:     str = '10px'
+    radius_lg:     str = '14px'
+    radius_pill:   str = '13px'
+    radius_panel:  str = '16px'
+    border_radius: str = '10px'  # interactive control corners
 
     # ------------------------------------------------------------------
     # Painter — badge / favorite star (asset grid)
@@ -137,8 +144,8 @@ class Theme:
     card_label_gap:   int = 5           # name row -> badge row vertical gap
     card_badge_scale: float = 0.7       # type-badge font size vs the card's host font (metric-aware, UI_SYSTEM §21)
     chip_pad:         int = 5           # padding INSIDE a chip (type badge / sync chip)
-    chip_radius:      int = 5           # chip corner radius
-    card_radius:      int = 10          # asset card corner radius (grid tiles + drag pixmap)
+    chip_radius:      int = 9           # chip corner radius
+    card_radius:      int = 14          # asset card corner radius (grid tiles + drag pixmap)
     tile_size_default: int = 96         # default grid tile size (slider initial; platform-scaled at init)
     hover_wash_alpha:      int = 24     # palette tile hover — band wash
     hover_wash_icon_alpha: int = 36     # palette tile hover — icon overlay wash
@@ -413,16 +420,16 @@ class Theme:
         )
 
     def primary_btn_style(self, font_height: int = None) -> str:
-        """Primary CTA button. Pass font_height for HiDPI-aware padding."""
+        """Primary CTA pill button. Pass font_height for HiDPI-aware padding."""
         pad = max(6, int(font_height * 0.45)) if font_height else 6
         return (
             f'QPushButton {{'
             f' background-color: {self.accent};'
             f' color: {self.text_on_accent};'
-            f' font-weight: bold;'
+            f' font-weight: 600;'
             f' border: 1px solid {self.accent_border};'
-            f' padding: {pad}px;'
-            f' border-radius: {self.border_radius};'
+            f' padding: {pad}px 14px;'
+            f' border-radius: {self.radius_pill};'
             f'}}'
             f'QPushButton:hover {{'
             f' background-color: {self.accent_hover};'
@@ -436,6 +443,35 @@ class Theme:
             f' background-color: {self.accent_disabled};'
             f' color: {self.text_muted};'
             f' border-color: {self.accent_disabled};'
+            f'}}'
+        )
+
+    def contrast_btn_style(self, font_height: int = None) -> str:
+        """High-contrast inverted pill CTA (SoulStory DESIGN.MD v2.0)."""
+        pad = max(5, int(font_height * 0.35)) if font_height else 5
+        return (
+            f'QPushButton {{'
+            f' background-color: {self.contrast_pill_bg};'
+            f' color: {self.contrast_pill_fg};'
+            f' font-weight: 600;'
+            f' border: 1px solid {self.contrast_pill_bg};'
+            f' padding: {pad}px 14px;'
+            f' border-radius: {self.radius_pill};'
+            f'}}'
+            f'QPushButton:hover {{'
+            f' background-color: {self.contrast_pill_hover};'
+            f' border-color: {self.contrast_pill_hover};'
+            f' color: {self.contrast_pill_fg};'
+            f'}}'
+            f'QPushButton:pressed {{'
+            f' background-color: {self.surface_elevated};'
+            f' border-color: {self.border_strong};'
+            f' color: {self.text_primary};'
+            f'}}'
+            f'QPushButton:disabled {{'
+            f' background-color: {self.surface_canvas};'
+            f' color: {self.text_disabled};'
+            f' border-color: {self.border_subtle};'
             f'}}'
         )
 
@@ -481,7 +517,7 @@ class Theme:
             f' background: {self.drop_indicator};'
             f' color: {self.text_on_accent};'
             f' border: 1px solid {self.drop_indicator};'
-            f' border-radius: {self.border_radius};'
+            f' border-radius: {self.radius_pill};'
             f' padding: {self.gap_sm}px {self.gap_xl - 1}px;'
             f'}}'
         )
@@ -493,13 +529,14 @@ class Theme:
         return (
             f'QPushButton {{'
             f' padding: {pad_v}px {pad_h}px;'
-            f' border-radius: {self.border_radius};'
+            f' border-radius: {self.radius_pill};'
             f' background: {self.chip_bg or self.bg_sunken};'
-            f' border: none;'
+            f' border: 1px solid {self.border_subtle};'
             f'}}'
             f'QPushButton:hover {{'
-            f' background: {self.chip_hover_bg or self.border_subtle};'
-            f' border-radius: {self.border_radius};'
+            f' background: {self.chip_hover_bg or self.surface_elevated};'
+            f' border-color: {self.border_strong};'
+            f' border-radius: {self.radius_pill};'
             f'}}'
         )
 
@@ -574,7 +611,7 @@ class Theme:
             ' background: transparent;'
             f' color: {self.text_muted};'
             ' padding: 5px 14px;'
-            f' border-radius: {self.radius_sm};'
+            f' border-radius: {self.radius_pill};'
             ' margin: 2px 3px;'
             ' font-weight: 500;'
             ' border: 1px solid transparent;'
@@ -593,17 +630,17 @@ class Theme:
         )
 
     def toolbar_btn_style(self) -> str:
-        """Compact rounded toolbar buttons (Browse, Maps, View, Filter, Reload)."""
+        """Compact pill toolbar buttons (Browse, Maps, View, Filter, Reload)."""
         return (
             f'QPushButton {{'
             f' background-color: {self.surface_canvas};'
             f' color: {self.text_secondary};'
             f' border: 1px solid {self.border_subtle};'
-            f' border-radius: {self.radius_md};'
-            ' padding: 3px 8px;'
+            f' border-radius: {self.radius_pill};'
+            ' padding: 3px 10px;'
             '}'
             f'QPushButton:hover {{'
-            f' background-color: {self.surface_elevated};'
+            f' background-color: {self.surface_hover};'
             f' border-color: {self.border_strong};'
             f' color: {self.text_primary};'
             '}'
@@ -686,23 +723,26 @@ class Theme:
             f' border-radius: {self.radius_md};'
             f' background-color: {self.surface_canvas};'
             f' color: {self.text_primary};'
-            ' padding: 3px 8px;'
+            ' padding: 3px 10px;'
             '}'
             'QLineEdit:focus {'
             f' border: 1px solid {self.accent};'
             '}'
+            'QPushButton:focus {'
+            f' border-color: {self.accent};'
+            '}'
         )
 
     def secondary_btn_style(self, font_height: int = None) -> str:
-        """Sleek secondary button matching Houdini theme and SoulStory surfaces."""
+        """Sleek pill secondary button matching Houdini theme and SoulStory surfaces."""
         pad = max(4, int(font_height * 0.3)) if font_height else 4
         return (
             f'QPushButton {{'
             f' background-color: {self.button_bg};'
             f' color: {self.text_primary};'
             f' border: 1px solid {self.border_field};'
-            f' border-radius: {self.radius_md};'
-            f' padding: {pad}px 10px;'
+            f' border-radius: {self.radius_pill};'
+            f' padding: {pad}px 12px;'
             f'}}'
             f'QPushButton:hover {{'
             f' background-color: {self.button_hover};'
@@ -973,11 +1013,17 @@ def _derive_native_tokens(t: 'Theme') -> None:
                        or (is_light and btn.lightnessF() < win.lightnessF()))
         else (win.lighter(116).name() if not is_light else win.darker(108).name())
     )
+    elev_c = QColor(t.surface_elevated)
+    t.surface_hover    = elev_c.darker(106).name() if is_light else elev_c.lighter(110).name()
+    t.surface_top_edge = 'rgba(255, 255, 255, 90)' if is_light else 'rgba(255, 255, 255, 20)'
     t.button_bg        = btn.name()
     t.button_hover     = btn.lighter(115).name() if not is_light else btn.darker(108).name()
     t.button_pressed   = btn.darker(115).name() if not is_light else btn.darker(118).name()
     t.text_primary     = _pick_contrast_text(text, (panel_c := QColor(t.surface_panel), canvas_c := QColor(t.surface_canvas)), 4.5)
     t.text_secondary   = _pick_contrast_text(win_text, (panel_c, canvas_c), 4.5)
+    t.contrast_pill_bg    = t.text_primary
+    t.contrast_pill_fg    = _pick_contrast_text(canvas_c, QColor(t.text_primary), 7.0, light_hex='#ffffff', dark_hex='#090909')
+    t.contrast_pill_hover = _blend_over(QColor(panel_c.red(), panel_c.green(), panel_c.blue(), 36), QColor(t.text_primary)).name()
     t.border_subtle    = 'rgba(255, 255, 255, 24)' if not is_light else 'rgba(0, 0, 0, 28)'
     t.border_strong    = 'rgba(255, 255, 255, 48)' if not is_light else 'rgba(0, 0, 0, 56)'
     t.border_field     = t.border_subtle
@@ -1013,7 +1059,7 @@ def _derive_native_tokens(t: 'Theme') -> None:
 
     primary_c = QColor(t.text_primary)
     dis_pref = pal.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
-    t.text_muted       = _mix_with_min_contrast(primary_c, (panel_c, canvas_c), 0.65, 3.2)
+    t.text_muted       = _mix_with_min_contrast(primary_c, (panel_c, canvas_c), 0.70, 4.5)
     t.text_faint       = _mix_with_min_contrast(primary_c, (panel_c, canvas_c), 0.50, 2.5)
     t.text_placeholder = _mix_with_min_contrast(primary_c, canvas_c, 0.50, 2.5)
     t.text_disabled    = _pick_contrast_text(dis_pref, panel_c, 2.2) if not is_light else dis_pref.name()

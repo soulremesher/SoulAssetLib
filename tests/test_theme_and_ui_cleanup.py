@@ -47,6 +47,50 @@ class TestThemeAndUiCleanup(unittest.TestCase):
         # Check tab bar style uses text_primary for selected
         tab_style = theme.tab_bar_style()
         self.assertIn(f'color: {theme.text_primary};', tab_style)
+        self.assertIn(theme.radius_pill, tab_style)
+
+    def test_soulstory_design_tokens_and_palette_switch(self):
+        """SoulStory v2.0 tokens (4-tier ramp, contrast pills, pill radii) update dynamically on dark/light switch."""
+        try:
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtGui import QPalette, QColor
+        except ImportError:
+            from PySide2.QtWidgets import QApplication
+            from PySide2.QtGui import QPalette, QColor
+        from soul_asset_browser.theme import _contrast_ratio
+
+        app = QApplication.instance() or QApplication([])
+        before = app.palette()
+        try:
+            for win_rgb, btn_rgb, hl_rgb in (
+                ((20, 20, 20), (32, 32, 36), (98, 81, 168)),
+                ((245, 245, 248), (232, 232, 238), (98, 81, 168)),
+            ):
+                pal = QPalette(before)
+                pal.setColor(QPalette.ColorRole.Window, QColor(*win_rgb))
+                pal.setColor(QPalette.ColorRole.Button, QColor(*btn_rgb))
+                pal.setColor(QPalette.ColorRole.WindowText, QColor(255, 255, 255) if win_rgb[0] < 128 else QColor(9, 9, 9))
+                pal.setColor(QPalette.ColorRole.Text, QColor(255, 255, 255) if win_rgb[0] < 128 else QColor(9, 9, 9))
+                pal.setColor(QPalette.ColorRole.Highlight, QColor(*hl_rgb))
+                app.setPalette(pal)
+                theme._last_native_fingerprint = None
+                _derive_native_tokens(theme)
+
+                self.assertTrue(bool(theme.surface_hover))
+                self.assertTrue(bool(theme.surface_top_edge))
+                self.assertTrue(bool(theme.contrast_pill_bg))
+                self.assertTrue(bool(theme.contrast_pill_fg))
+                self.assertGreaterEqual(
+                    _contrast_ratio(QColor(theme.contrast_pill_bg), QColor(theme.contrast_pill_fg)),
+                    4.5,
+                )
+                self.assertIn(theme.contrast_pill_bg, theme.contrast_btn_style())
+                self.assertIn(theme.radius_pill, theme.primary_btn_style())
+                self.assertIn(theme.radius_pill, theme.chip_style())
+        finally:
+            app.setPalette(before)
+            theme._last_native_fingerprint = None
+            _derive_native_tokens(theme)
 
     def test_search_edit_placeholder_and_icon(self):
         """_SearchEdit has search icon and no emoji in placeholder."""

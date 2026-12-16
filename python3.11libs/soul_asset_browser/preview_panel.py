@@ -72,7 +72,7 @@ class _TagPillWidget(QFrame):
         self._refresh_style()
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(theme.gap_sm, 1, 3, 1)
+        layout.setContentsMargins(theme.gap_md, 2, 4, 2)
         layout.setSpacing(2)
 
         self._btn_text = QPushButton(tag)
@@ -105,7 +105,7 @@ class _TagPillWidget(QFrame):
             f'QFrame {{'
             f' background: {bg};'
             f' border: 1px solid {border};'
-            f' border-radius: {theme.chip_radius}px;'
+            f' border-radius: {theme.radius_pill};'
             f'}}'
             f'QFrame:hover {{'
             f' border-color: {theme.border_hover};'

@@ -368,7 +368,8 @@ class AssetNavTree(QTreeWidget):
             else:
                 painter.setBrush(QBrush(theme_qcolor(theme.surface_elevated)))
                 painter.setPen(Qt.PenStyle.NoPen if _PYSIDE6 else Qt.NoPen)
-            painter.drawRoundedRect(pill, 7.0, 7.0)
+            pill_r = min(11.0, pill.height() / 2.0)
+            painter.drawRoundedRect(pill, pill_r, pill_r)
             painter.restore()
 
         col0_rect = self.visualRect(index.siblingAtColumn(0))

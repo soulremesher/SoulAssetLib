@@ -1143,33 +1143,34 @@ def show_quick_search() -> None:
                 f'QDialog#SoulQuickSearchPopup {{'
                 f' background: {theme.surface_panel};'
                 f' border: 1px solid {theme.border_strong};'
-                f' border-radius: {theme.radius_md};'
+                f' border-radius: {theme.radius_panel};'
                 f'}}'
                 f'QLineEdit#QuickSearchInput {{'
                 f' background: {theme.input_bg};'
                 f' color: {theme.text_primary};'
                 f' border: 1px solid {theme.accent};'
-                f' border-radius: {theme.radius_sm};'
-                f' padding: 7px 10px;'
+                f' border-radius: {theme.radius_pill};'
+                f' padding: 7px 14px;'
                 f' font-size: 13px;'
                 f'}}'
                 f'QListWidget#QuickSearchList {{'
                 f' background: {theme.surface_canvas};'
                 f' color: {theme.text_primary};'
                 f' border: 1px solid {theme.border_subtle};'
-                f' border-radius: {theme.radius_sm};'
+                f' border-radius: {theme.radius_lg};'
                 f' outline: none;'
                 f'}}'
                 f'QListWidget#QuickSearchList::item {{'
                 f' padding: 5px 8px;'
-                f' border-radius: 4px;'
+                f' border-radius: {theme.radius_sm};'
                 f'}}'
                 f'QListWidget#QuickSearchList::item:selected {{'
-                f' background: {theme.menu_selected_bg};'
-                f' color: {theme.text_on_dark};'
+                f' background: {theme.accent_soft};'
+                f' color: {theme.text_on_accent_soft};'
+                f' border: 1px solid {theme.accent_border_soft};'
                 f'}}'
                 f'QListWidget#QuickSearchList::item:hover:!selected {{'
-                f' background: {theme.tab_hover_bg};'
+                f' background: {theme.surface_elevated};'
                 f'}}'
             )
 
@@ -1224,7 +1225,7 @@ def show_quick_search() -> None:
             browse_btn.setAutoDefault(False)
             browse_btn.setDefault(False)
             browse_btn.setCursor(_HAND)
-            browse_btn.setStyleSheet(theme.secondary_btn_style())
+            browse_btn.setStyleSheet(theme.contrast_btn_style())
             browse_btn.clicked.connect(self._open_in_browser)
 
             footer.addWidget(hint, 1)
