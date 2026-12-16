@@ -2280,7 +2280,8 @@ class AssetGridWidget(QWidget):
         self._list.viewport().setBackgroundRole(
             _CR.Shadow if _native_chrome() else _CR.Base)
         list_style = theme.panel_bg_style('QListView', theme.grid_panel_bg)
-        list_style += f'QListView {{ border: 1px solid {theme.border_subtle}; border-radius: {theme.radius_md}; }}'
+        grid_bg = theme.grid_panel_bg or theme.surface_canvas
+        list_style += f'QListView {{ background-color: {grid_bg}; border: 1px solid {theme.border_subtle}; border-radius: {theme.radius_md}; }}'
         self._list.setStyleSheet(list_style)
         if hasattr(self, '_empty_label'):
             self._empty_label.setStyleSheet(theme.muted_label_style() + ' background: transparent;')

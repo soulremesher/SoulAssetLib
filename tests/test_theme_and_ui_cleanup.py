@@ -193,18 +193,24 @@ class TestThemeAndUiCleanup(unittest.TestCase):
             self.assertIsNotNone(panel._content)
             self.assertIsNotNone(panel._content._tag_completer)
 
-            # Verify no square-button / nested-border regressions
+            # Verify no square-button / nested-border / min-width-0 regressions
             chrome = theme.panel_chrome_qss()
             self.assertIn('QPushButton {', chrome)
             self.assertIn('QPushButton[iconOnly="true"]', chrome)
+            self.assertNotIn('min-width: 0px;', chrome)
+            self.assertNotIn('min-width: 0px;', theme.toolbar_btn_style())
+            self.assertNotIn('min-width: 0px;', theme.secondary_btn_style())
             self.assertLessEqual(int(theme.radius_pill.rstrip('px')), 10)
+            panel.resize(1100, 680)
+            panel.show()
+            app.processEvents()
             for btn in (
                 panel._content._btn_favorites,
                 panel._content._btn_reload,
-                panel._content._btn_flat,
                 panel._content._btn_view,
             ):
                 self.assertTrue(btn.property('iconOnly'))
+                self.assertGreaterEqual(btn.geometry().width(), 24)
             self.assertNotEqual(panel._content._prefs_wrapper.property('role'), 'section_card')
             self.assertNotEqual(panel._content._libs_wrapper.property('role'), 'section_card')
             from soul_asset_browser.ui_helpers import card

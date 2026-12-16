@@ -3256,8 +3256,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         toolbar.addLayout(utility_tools)
 
         for _w in (self._btn_favorites, self._btn_reload, self._btn_flat, self._btn_view):
-            _w.setProperty('iconOnly', True)
-            _w.setFixedWidth(_th)
+            if not _w.text() or _w is self._btn_reload:
+                _w.setProperty('iconOnly', True)
+                _w.setFixedSize(_th, _th)
         for _w in (self._btn_filter, self._btn_favorites, self._btn_reload,
                    self._btn_browse, self._btn_flat, self._btn_view):
             _w.setStyleSheet(theme.toolbar_btn_style())
@@ -9703,6 +9704,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
     def _populate_filter_menu(self, menu):
         menu.clear()
+        menu.setStyleSheet(
+            f'QMenu {{ background-color: {theme.surface_panel}; border: 1px solid {theme.border_strong}; border-radius: {theme.radius_lg}; padding: 2px; }}'
+        )
 
         container = QWidget()
         container.setStyleSheet(theme.renderer_toggle_style() + _section_card_style(theme))
@@ -9722,6 +9726,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         def make_card(title: str = ''):
             card = QWidget()
             card.setProperty('role', 'section_card')
+            card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground if _PYSIDE6 else Qt.WA_StyledBackground, True)
             inner = QVBoxLayout(card)
             inner.setContentsMargins(theme.gap_lg, theme.gap_md, theme.gap_lg, theme.gap_md)
             inner.setSpacing(theme.gap_sm)
@@ -9733,7 +9738,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
         fav_card, fav_inner = make_card()
         fav_row = QHBoxLayout()
-        fav_row.setSpacing(theme.gap_xs)
+        fav_row.setSpacing(theme.gap_sm)
         fav_btn = make_toggle(
             'Favorites', self._filters.fav_only,
             lambda c: self._set_filter_bool('fav_only', c),
@@ -9748,8 +9753,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
         type_card, type_inner = make_card('Asset Type')
         type_grid = QGridLayout()
-        type_grid.setHorizontalSpacing(theme.gap_xs)
-        type_grid.setVerticalSpacing(theme.gap_xs)
+        type_grid.setHorizontalSpacing(theme.gap_sm)
+        type_grid.setVerticalSpacing(theme.gap_sm)
         cols = 4
         for i, (value, label) in enumerate(_FILTER_TYPES):
             r, c = divmod(i, cols)
@@ -9763,7 +9768,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
         format_card, format_inner = make_card('Format')
         format_row = QHBoxLayout()
-        format_row.setSpacing(theme.gap_xs)
+        format_row.setSpacing(theme.gap_sm)
         for value in _FILTER_FORMATS:
             format_row.addWidget(make_toggle(
                 value, value in self._filters.formats,
@@ -9780,8 +9785,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             tag_card, tag_inner = make_card(title)
             tag_host = QWidget()
             tag_grid = QGridLayout(tag_host)
-            tag_grid.setHorizontalSpacing(theme.gap_xs)
-            tag_grid.setVerticalSpacing(theme.gap_xs)
+            tag_grid.setHorizontalSpacing(theme.gap_sm)
+            tag_grid.setVerticalSpacing(theme.gap_sm)
             tag_grid.setContentsMargins(0, 0, 0, 0)
             tcols = 4
             for i, tag in enumerate(ordered):
@@ -9803,7 +9808,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
         scope_card, scope_inner = make_card('Filter Range')
         scope_row = QHBoxLayout()
-        scope_row.setSpacing(theme.gap_xs)
+        scope_row.setSpacing(theme.gap_sm)
         scope_row.addWidget(make_toggle(
             'All Libraries', self._filter_all_libs,
             lambda c: self._set_scope_all_libs(c),
