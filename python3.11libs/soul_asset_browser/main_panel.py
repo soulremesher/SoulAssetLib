@@ -3098,7 +3098,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
     def _tab_surface(self, *, margins=None, spacing: int = 0):
         surface = QWidget()
-        surface.setProperty('role', 'section_card')
         surface.setStyleSheet(_section_card_style(theme))
         layout = QVBoxLayout(surface)
         if margins is None:
@@ -3250,6 +3249,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         toolbar.addLayout(size_tools)
         toolbar.addLayout(utility_tools)
 
+        for _w in (self._btn_favorites, self._btn_reload, self._btn_flat, self._btn_view):
+            _w.setProperty('iconOnly', True)
+            _w.setFixedWidth(_th)
         for _w in (self._btn_filter, self._btn_favorites, self._btn_reload,
                    self._btn_browse, self._btn_flat, self._btn_view):
             _w.setStyleSheet(theme.toolbar_btn_style())
@@ -3258,8 +3260,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
                    self._btn_filter, self._btn_favorites, self._btn_reload,
                    self._btn_browse, self._btn_flat, self._btn_view):
             _w.setFixedHeight(_th)
-        for _w in (self._btn_favorites, self._btn_reload, self._btn_flat, self._btn_view):
-            _w.setFixedWidth(_th)
 
         layout.addLayout(toolbar)
 
@@ -3310,13 +3310,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
                 f'color: {theme.text_primary}; background: transparent; border: none;'
             )
             self._btn_substance_open_site.setStyleSheet(theme.secondary_btn_style())
-            self._btn_substance_stop.setStyleSheet(
-                f'QPushButton {{ background-color: {theme.accent}; color: {theme.text_on_accent}; '
-                f'border: 1px solid {theme.accent_border}; border-radius: {theme.border_radius}; '
-                f'font-weight: bold; padding: 4px 12px; }}'
-                f'QPushButton:hover {{ border-color: {theme.text_primary}; }}'
-                f'QPushButton:pressed {{ background-color: {theme.accent_border}; }}'
-            )
+            self._btn_substance_stop.setStyleSheet(theme.primary_btn_style())
         _restyle_sub_bar()
         self._register_theme_restyle('substance_watch_bar', _restyle_sub_bar)
         self._substance_watch_bar.setVisible(False)
@@ -3563,6 +3557,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
 
         insp_card = QWidget()
         insp_card.setProperty('role', 'section_card')
+        insp_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground if _PYSIDE6 else Qt.WA_StyledBackground, True)
         insp_inner = QVBoxLayout(insp_card)
         insp_inner.setSpacing(theme.prefs_row_gap)
         insp_inner.setContentsMargins(theme.gap_xl, theme.gap_lg, theme.gap_xl, theme.gap_lg)
@@ -3646,7 +3641,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         )
 
         self._insp_pane = QWidget()
-        self._insp_pane.setProperty('role', 'section_card')
         self._insp_pane.setAutoFillBackground(False)
         self._insp_pane.setMinimumWidth(0)
         _insp_pane_vl = QVBoxLayout(self._insp_pane)
@@ -3656,7 +3650,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._insp_pane.setVisible(False)
 
         _table_card = QWidget()
-        _table_card.setProperty('role', 'section_card')
         _table_vl = QVBoxLayout(_table_card)
         _table_vl.setContentsMargins(theme.gap_xs, theme.gap_xs, theme.gap_xs, 0)
         _table_vl.setSpacing(0)
@@ -3701,6 +3694,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         order_row = QHBoxLayout()
         order_row.setSpacing(theme.gap_xs)
         btn_up = QPushButton('↑')
+        btn_up.setProperty('iconOnly', True)
         btn_up.setStyleSheet(theme.secondary_btn_style())
         btn_up.setToolTip('Move library up')
         btn_up.clicked.connect(self._move_lib_up)
@@ -3708,6 +3702,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._lib_btn_up = btn_up
 
         btn_down = QPushButton('↓')
+        btn_down.setProperty('iconOnly', True)
         btn_down.setStyleSheet(theme.secondary_btn_style())
         btn_down.setToolTip('Move library down')
         btn_down.clicked.connect(self._move_lib_down)
@@ -9168,6 +9163,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._pref_obj_networks_dir.editingFinished.connect(self._apply_import_settings)
 
         btn_browse_obj = QPushButton('...')
+        btn_browse_obj.setProperty('iconOnly', True)
         btn_browse_obj.setFixedWidth(int(round(30 * _hs)))
         btn_browse_obj.setStyleSheet(theme.secondary_btn_style())
         btn_browse_obj.clicked.connect(self._browse_obj_networks_dir)
@@ -9179,6 +9175,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._pref_shader_networks_dir.editingFinished.connect(self._apply_import_settings)
 
         btn_browse_shader = QPushButton('...')
+        btn_browse_shader.setProperty('iconOnly', True)
         btn_browse_shader.setFixedWidth(int(round(30 * _hs)))
         btn_browse_shader.setStyleSheet(theme.secondary_btn_style())
         btn_browse_shader.clicked.connect(self._browse_shader_networks_dir)
@@ -9190,6 +9187,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._pref_general_networks_dir.editingFinished.connect(self._apply_import_settings)
 
         btn_browse_general = QPushButton('...')
+        btn_browse_general.setProperty('iconOnly', True)
         btn_browse_general.setFixedWidth(int(round(30 * _hs)))
         btn_browse_general.setStyleSheet(theme.secondary_btn_style())
         btn_browse_general.clicked.connect(self._browse_general_networks_dir)
@@ -9263,6 +9261,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             le.setToolTip(tooltip)
             le.editingFinished.connect(self._apply_import_settings)
             btn = QPushButton('...')
+            btn.setProperty('iconOnly', True)
             btn.setFixedWidth(int(round(30 * _hs)))
             btn.setStyleSheet(theme.secondary_btn_style())
             btn.clicked.connect(browse_slot)
@@ -9339,8 +9338,6 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._btn_clear_cache = QPushButton('Clear Cache')
         self._btn_clear_cache.setToolTip('Deletes all cached and generated thumbnails.')
         self._btn_clear_cache.clicked.connect(self._clear_cache)
-        self._btn_cache.setMinimumWidth(self._btn_cache.sizeHint().width())
-        self._btn_clear_cache.setMinimumWidth(self._btn_clear_cache.sizeHint().width())
 
         cache_btns_layout = QHBoxLayout()
         cache_btns_layout.setContentsMargins(0, 0, 0, 0)

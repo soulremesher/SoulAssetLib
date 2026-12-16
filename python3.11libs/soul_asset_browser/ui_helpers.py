@@ -7,6 +7,7 @@ try:
         QPushButton, QSizePolicy, QVBoxLayout, QWidget,
     )
     from PySide6.QtGui import QFont
+    from PySide6.QtCore import Qt
     _PYSIDE6 = True
 except ImportError:
     from PySide2.QtWidgets import (
@@ -14,6 +15,7 @@ except ImportError:
         QPushButton, QSizePolicy, QVBoxLayout, QWidget,
     )
     from PySide2.QtGui import QFont
+    from PySide2.QtCore import Qt
     _PYSIDE6 = False
 
 _ABS_SPACING = QFont.SpacingType.AbsoluteSpacing if _PYSIDE6 else QFont.AbsoluteSpacing
@@ -192,6 +194,7 @@ def form(spacing: int = None) -> QFormLayout:
 def card():
     c = QWidget()
     c.setProperty('role', 'section_card')
+    c.setAttribute(Qt.WidgetAttribute.WA_StyledBackground if _PYSIDE6 else Qt.WA_StyledBackground, True)
     inner = QVBoxLayout(c)
     inner.setSpacing(theme.prefs_row_gap)
     inner.setContentsMargins(theme.gap_xl, theme.gap_lg, theme.gap_xl, theme.gap_lg)
@@ -202,6 +205,7 @@ def card_compact():
     """Single-row utility sections — tighter vertical padding than card()."""
     c = QWidget()
     c.setProperty('role', 'section_card')
+    c.setAttribute(Qt.WidgetAttribute.WA_StyledBackground if _PYSIDE6 else Qt.WA_StyledBackground, True)
     inner = QVBoxLayout(c)
     inner.setSpacing(theme.prefs_row_gap)
     inner.setContentsMargins(theme.gap_xl, theme.gap_sm, theme.gap_xl, theme.gap_sm)

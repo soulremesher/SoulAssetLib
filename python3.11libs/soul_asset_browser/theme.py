@@ -119,12 +119,12 @@ class Theme:
     # ------------------------------------------------------------------
     # Shape
     # ------------------------------------------------------------------
-    radius_sm:     str = '8px'
-    radius_md:     str = '10px'
-    radius_lg:     str = '14px'
-    radius_pill:   str = '13px'
-    radius_panel:  str = '16px'
-    border_radius: str = '10px'  # interactive control corners
+    radius_sm:     str = '6px'
+    radius_md:     str = '8px'
+    radius_lg:     str = '10px'
+    radius_pill:   str = '10px'
+    radius_panel:  str = '12px'
+    border_radius: str = '8px'   # interactive control corners
 
     # ------------------------------------------------------------------
     # Painter — badge / favorite star (asset grid)
@@ -144,8 +144,8 @@ class Theme:
     card_label_gap:   int = 5           # name row -> badge row vertical gap
     card_badge_scale: float = 0.7       # type-badge font size vs the card's host font (metric-aware, UI_SYSTEM §21)
     chip_pad:         int = 5           # padding INSIDE a chip (type badge / sync chip)
-    chip_radius:      int = 9           # chip corner radius
-    card_radius:      int = 14          # asset card corner radius (grid tiles + drag pixmap)
+    chip_radius:      int = 8           # chip corner radius
+    card_radius:      int = 10          # asset card corner radius (grid tiles + drag pixmap)
     tile_size_default: int = 96         # default grid tile size (slider initial; platform-scaled at init)
     hover_wash_alpha:      int = 24     # palette tile hover — band wash
     hover_wash_icon_alpha: int = 36     # palette tile hover — icon overlay wash
@@ -510,9 +510,19 @@ class Theme:
         )
 
     def renderer_toggle_style(self) -> str:
-        """Checked-state overlay for the renderer toggle row in the filter
-        menu. Neutral state is intentionally left to Houdini's qss."""
+        """Pill overlay for renderer toggle rows in the filter menu."""
         return (
+            f'QPushButton {{'
+            f' background-color: {self.button_bg};'
+            f' color: {self.text_primary};'
+            f' border: 1px solid {self.border_field};'
+            f' border-radius: {self.radius_pill};'
+            f' padding: {self.gap_sm}px {self.gap_xl - 1}px;'
+            f'}}'
+            f'QPushButton:hover {{'
+            f' background-color: {self.button_hover};'
+            f' border-color: {self.border_strong};'
+            f'}}'
             f'QPushButton:checked {{'
             f' background: {self.drop_indicator};'
             f' color: {self.text_on_accent};'
@@ -639,6 +649,12 @@ class Theme:
             f' border-radius: {self.radius_pill};'
             ' padding: 3px 10px;'
             '}'
+            f'QPushButton[iconOnly="true"] {{'
+            ' padding: 0px;'
+            ' min-width: 0px;'
+            ' min-height: 0px;'
+            f' border-radius: {self.radius_md};'
+            '}'
             f'QPushButton:hover {{'
             f' background-color: {self.surface_hover};'
             f' border-color: {self.border_strong};'
@@ -718,6 +734,13 @@ class Theme:
             'QSlider::handle:horizontal:hover {'
             f' background: {self.accent_hover};'
             '}'
+            'QScrollArea {'
+            ' background: transparent;'
+            ' border: none;'
+            '}'
+            'QScrollArea > QWidget > QWidget {'
+            ' background: transparent;'
+            '}'
             'QLineEdit {'
             f' border: 1px solid {self.border_field};'
             f' border-radius: {self.radius_md};'
@@ -727,6 +750,40 @@ class Theme:
             '}'
             'QLineEdit:focus {'
             f' border: 1px solid {self.accent};'
+            '}'
+            'QPushButton {'
+            f' background-color: {self.button_bg};'
+            f' color: {self.text_primary};'
+            f' border: 1px solid {self.border_field};'
+            f' border-radius: {self.radius_pill};'
+            ' padding: 4px 12px;'
+            ' min-height: 16px;'
+            '}'
+            'QPushButton[iconOnly="true"] {'
+            ' padding: 0px;'
+            ' min-width: 0px;'
+            ' min-height: 0px;'
+            f' border-radius: {self.radius_md};'
+            '}'
+            'QPushButton:hover {'
+            f' background-color: {self.button_hover};'
+            f' border-color: {self.border_strong};'
+            f' color: {self.text_primary};'
+            '}'
+            'QPushButton:pressed {'
+            f' background-color: {self.button_pressed};'
+            f' border-color: {self.border_field};'
+            '}'
+            'QPushButton:checked {'
+            f' background-color: {self.accent_soft};'
+            f' color: {self.text_primary};'
+            f' border-color: {self.accent_border_soft};'
+            ' font-weight: 600;'
+            '}'
+            'QPushButton:disabled {'
+            f' color: {self.text_disabled};'
+            f' background-color: {self.button_bg};'
+            f' border-color: {self.border_field};'
             '}'
             'QPushButton:focus {'
             f' border-color: {self.accent};'
@@ -743,6 +800,12 @@ class Theme:
             f' border: 1px solid {self.border_field};'
             f' border-radius: {self.radius_pill};'
             f' padding: {pad}px 12px;'
+            f'}}'
+            f'QPushButton[iconOnly="true"] {{'
+            ' padding: 0px;'
+            ' min-width: 0px;'
+            ' min-height: 0px;'
+            f' border-radius: {self.radius_md};'
             f'}}'
             f'QPushButton:hover {{'
             f' background-color: {self.button_hover};'

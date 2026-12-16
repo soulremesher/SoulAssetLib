@@ -2279,7 +2279,9 @@ class AssetGridWidget(QWidget):
         _CR = QPalette.ColorRole if _PYSIDE6 else QPalette
         self._list.viewport().setBackgroundRole(
             _CR.Shadow if _native_chrome() else _CR.Base)
-        self._list.setStyleSheet(theme.panel_bg_style('QListView', theme.grid_panel_bg))
+        list_style = theme.panel_bg_style('QListView', theme.grid_panel_bg)
+        list_style += f'QListView {{ border: 1px solid {theme.border_subtle}; border-radius: {theme.radius_md}; }}'
+        self._list.setStyleSheet(list_style)
         if hasattr(self, '_empty_label'):
             self._empty_label.setStyleSheet(theme.muted_label_style() + ' background: transparent;')
             self._clear_search_btn.setStyleSheet(theme.link_btn_style())
@@ -2440,6 +2442,7 @@ class AssetGridWidget(QWidget):
         # still for a whole long single-folder grind — the button carries its
         # own confirmation rather than relying on the counters to move.
         self._scan_cancel_btn = QPushButton('Cancel', self._scan_overlay)
+        self._scan_cancel_btn.setStyleSheet(theme.secondary_btn_style())
         self._scan_cancel_btn.clicked.connect(self._on_scan_cancel_clicked)
         _scan_layout.addWidget(self._scan_cancel_btn, 0, _align_left)
         self._scan_overlay.setFixedWidth(280)

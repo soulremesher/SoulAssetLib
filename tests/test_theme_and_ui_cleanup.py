@@ -192,6 +192,30 @@ class TestThemeAndUiCleanup(unittest.TestCase):
         try:
             self.assertIsNotNone(panel._content)
             self.assertIsNotNone(panel._content._tag_completer)
+
+            # Verify no square-button / nested-border regressions
+            chrome = theme.panel_chrome_qss()
+            self.assertIn('QPushButton {', chrome)
+            self.assertIn('QPushButton[iconOnly="true"]', chrome)
+            self.assertLessEqual(int(theme.radius_pill.rstrip('px')), 10)
+            for btn in (
+                panel._content._btn_favorites,
+                panel._content._btn_reload,
+                panel._content._btn_flat,
+                panel._content._btn_view,
+            ):
+                self.assertTrue(btn.property('iconOnly'))
+            self.assertNotEqual(panel._content._prefs_wrapper.property('role'), 'section_card')
+            self.assertNotEqual(panel._content._libs_wrapper.property('role'), 'section_card')
+            from soul_asset_browser.ui_helpers import card
+            c, _ = card()
+            try:
+                from PySide6.QtCore import Qt
+                wa = Qt.WidgetAttribute.WA_StyledBackground
+            except ImportError:
+                from PySide2.QtCore import Qt
+                wa = Qt.WA_StyledBackground
+            self.assertTrue(c.testAttribute(wa))
         finally:
             panel.cleanup_workers()
 

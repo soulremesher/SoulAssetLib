@@ -21,7 +21,7 @@ def table_header_style(theme) -> str:
     surface = getattr(theme, 'surface_panel', getattr(theme, 'window_bg', '#24272f'))
     text_c = getattr(theme, 'text_secondary', getattr(theme, 'text_primary', '#e0e0e0'))
     border = getattr(theme, 'border_subtle', getattr(theme, 'section_border', 'rgba(255, 255, 255, 24)'))
-    radius = getattr(theme, 'radius_lg', getattr(theme, 'border_radius', '10px'))
+    radius = getattr(theme, 'radius_md', getattr(theme, 'border_radius', '8px'))
     return (
         f'QHeaderView {{'
         f' background: transparent;'
@@ -50,7 +50,7 @@ def _emit_frame_style(theme) -> str:
     surface = getattr(theme, 'surface_canvas', theme.bg_sunken) if active_theme_qss() else getattr(theme, 'surface_canvas', theme.card_bg)
     surface_panel = getattr(theme, 'surface_panel', surface)
     border = getattr(theme, 'section_border', theme.border_field)
-    radius = getattr(theme, 'radius_lg', theme.border_radius)
+    radius = getattr(theme, 'radius_md', theme.border_radius)
     return (
         f'QTableWidget {{'
         f' background: {surface};'
@@ -65,6 +65,7 @@ def _emit_frame_style(theme) -> str:
         f'}}'
         f'QTableWidget::viewport {{'
         f' background: {surface};'
+        f' border: none;'
         f' border-bottom-left-radius: {radius};'
         f' border-bottom-right-radius: {radius};'
         f'}}'

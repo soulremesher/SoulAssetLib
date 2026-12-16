@@ -130,6 +130,7 @@ class VariableEditDialog(QtWidgets.QDialog):
         self.val_edit.textChanged.connect(self._check_auto_relativize)
 
         self.btn_browse = QtWidgets.QPushButton('Browse...')
+        self.btn_browse.setStyleSheet(theme.secondary_btn_style())
         self.btn_browse.clicked.connect(self._on_browse)
         val_layout.addWidget(self.val_edit, 1)
         val_layout.addWidget(self.btn_browse)

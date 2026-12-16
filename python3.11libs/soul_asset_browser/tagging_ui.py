@@ -42,8 +42,9 @@ class _TagCheckDropdown(QtWidgets.QPushButton):
         self._count_lbl.setStyleSheet('color: #888; font-size: 11px;')
         clear_row.addWidget(self._count_lbl)
         clear_row.addStretch()
+        from .theme import theme
         clear_btn = QtWidgets.QPushButton('Clear', container)
-        clear_btn.setStyleSheet('font-size: 11px; padding: 2px 8px;')
+        clear_btn.setStyleSheet(theme.secondary_btn_style())
         clear_btn.clicked.connect(self.clear_selection)
         clear_row.addWidget(clear_btn)
         vbox.addLayout(clear_row)

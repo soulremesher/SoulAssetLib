@@ -368,7 +368,7 @@ class AssetNavTree(QTreeWidget):
             else:
                 painter.setBrush(QBrush(theme_qcolor(theme.surface_elevated)))
                 painter.setPen(Qt.PenStyle.NoPen if _PYSIDE6 else Qt.NoPen)
-            pill_r = min(11.0, pill.height() / 2.0)
+            pill_r = min(9.0, pill.height() / 2.0)
             painter.drawRoundedRect(pill, pill_r, pill_r)
             painter.restore()
 
@@ -1273,7 +1273,7 @@ class AssetNavTree(QTreeWidget):
     def _selection_style(self) -> str:
         """Keep item & branch backgrounds transparent so drawRow paints one unified pill."""
         return (
-            f'QTreeWidget {{ color: {theme.text_primary}; outline: none; }}'
+            f'QTreeWidget {{ color: {theme.text_primary}; border: 1px solid {theme.border_subtle}; border-radius: {theme.radius_md}; outline: none; }}'
             'QTreeView::branch, QTreeView::item { background: transparent; border: none; }'
             'QTreeView::branch:hover, QTreeView::item:hover { background: transparent; }'
             'QTreeView::branch:selected, QTreeView::item:selected, '
