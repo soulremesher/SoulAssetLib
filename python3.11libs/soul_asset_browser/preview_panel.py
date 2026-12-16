@@ -72,14 +72,16 @@ class _TagPillWidget(QFrame):
         self._refresh_style()
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(theme.gap_md, 2, 4, 2)
-        layout.setSpacing(2)
+        layout.setContentsMargins(8, 2, 5, 2)
+        layout.setSpacing(4)
 
         self._btn_text = QPushButton(tag)
         self._btn_text.setCursor(_POINTING_HAND)
         self._btn_text.setFlat(True)
         self._btn_text.setToolTip(f"Filter by tag: {tag}")
-        self._btn_text.setStyleSheet('QPushButton { border: none; background: transparent; padding: 0px 2px; text-align: left; }')
+        self._btn_text.setStyleSheet(
+            'QPushButton { border: none; background: transparent; padding: 0px 2px; min-width: 0px; min-height: 0px; text-align: left; }'
+        )
         self._btn_text.clicked.connect(lambda: self.clicked.emit(self.tag))
         layout.addWidget(self._btn_text)
 
@@ -89,7 +91,7 @@ class _TagPillWidget(QFrame):
         self._btn_remove.setFixedSize(14, 14)
         self._btn_remove.setToolTip(f"Remove tag '{tag}'")
         self._btn_remove.setStyleSheet(
-            f'QPushButton {{ border: none; background: transparent; color: {theme.text_muted}; font-size: 11px; font-weight: bold; padding: 0px; }}'
+            f'QPushButton {{ border: none; background: transparent; color: {theme.text_muted}; font-size: 11px; font-weight: bold; padding: 0px; min-width: 0px; min-height: 0px; }}'
             f'QPushButton:hover {{ color: {theme.status_error}; }}'
         )
         self._btn_remove.clicked.connect(lambda: self.remove_requested.emit(self.tag))

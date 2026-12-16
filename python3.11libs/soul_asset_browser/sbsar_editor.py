@@ -2359,6 +2359,7 @@ class SbsarEditorDialog(QDialog):
     def _channel_tab_style(self) -> str:
         return (
             theme.chip_style()
+            + f' QPushButton {{ padding: 4px 12px; min-height: 16px; }}'
             + f' QPushButton:checked {{'
             f' background: {theme.accent};'
             f' color: {theme.text_on_accent};'
@@ -2373,7 +2374,8 @@ class SbsarEditorDialog(QDialog):
 
     def restyle_theme(self):
         self.setStyleSheet(
-            f'QDialog#SbsarEditorDialog {{ background-color: {theme.window_bg}; color: {theme.text_primary}; }}'
+            theme.panel_chrome_qss()
+            + f'QDialog#SbsarEditorDialog {{ background-color: {theme.window_bg}; color: {theme.text_primary}; }}'
             f'QFrame#sbsarBakeBox {{ background-color: {theme.card_bg}; border: 1px solid {theme.border_subtle}; border-radius: {theme.card_radius}px; }}'
         )
         self._btn_reset.setStyleSheet(theme.secondary_btn_style())

@@ -180,13 +180,13 @@ class Theme:
     # ------------------------------------------------------------------
     # Spacing scale — use these in setSpacing() / setContentsMargins()
     # ------------------------------------------------------------------
-    gap_xs:       int = 2    # tightest gaps (icon rows, dense chips)
-    gap_sm:       int = 4    # small gaps (buttons, tab bars, tight rows)
-    gap_md:       int = 6    # default form-row and toolbar spacing
-    gap_lg:       int = 8    # panel padding, card spacing
-    gap_xl:       int = 12   # section margins, generous insets
+    gap_xs:       int = 3    # tightest gaps (icon rows, dense chips)
+    gap_sm:       int = 6    # small gaps (buttons, tab bars, tight rows)
+    gap_md:       int = 8    # default form-row and toolbar spacing
+    gap_lg:       int = 10   # panel padding, card spacing
+    gap_xl:       int = 14   # section margins, generous insets
     micro_tracking: int = 1  # absolute letter-spacing (px) for quiet micro-headers (§19)
-    panel_margin: int = 8    # standard outer panel inset (all four sides)
+    panel_margin: int = 10   # standard outer panel inset (all four sides)
 
     # ------------------------------------------------------------------
     # Preferences tab layout
@@ -212,8 +212,8 @@ class Theme:
     # ------------------------------------------------------------------
     # Toolbar sizing
     # ------------------------------------------------------------------
-    toolbar_h_min:                int = 24    # floor for max(toolbar_h_min, fh + toolbar_h_pad)
-    toolbar_h_pad:                int = 10    # padding addend in toolbar height formula
+    toolbar_h_min:                int = 28    # floor for max(toolbar_h_min, fh + toolbar_h_pad)
+    toolbar_h_pad:                int = 12    # padding addend in toolbar height formula
     toolbar_group_gap:            int = 10
     toolbar_search_min_w:         int = 90
     toolbar_slider_w:             int = 112   # thumbnail-size slider fixed width
@@ -421,7 +421,7 @@ class Theme:
 
     def primary_btn_style(self, font_height: int = None) -> str:
         """Primary CTA pill button. Pass font_height for HiDPI-aware padding."""
-        pad = max(6, int(font_height * 0.45)) if font_height else 6
+        pad = max(5, int(font_height * 0.35)) if font_height else 5
         return (
             f'QPushButton {{'
             f' background-color: {self.accent};'
@@ -429,6 +429,7 @@ class Theme:
             f' font-weight: 600;'
             f' border: 1px solid {self.accent_border};'
             f' padding: {pad}px 14px;'
+            f' min-height: 16px;'
             f' border-radius: {self.radius_pill};'
             f'}}'
             f'QPushButton:hover {{'
@@ -456,6 +457,7 @@ class Theme:
             f' font-weight: 600;'
             f' border: 1px solid {self.contrast_pill_bg};'
             f' padding: {pad}px 14px;'
+            f' min-height: 16px;'
             f' border-radius: {self.radius_pill};'
             f'}}'
             f'QPushButton:hover {{'
@@ -504,7 +506,7 @@ class Theme:
         brightest accent-family token so it reads as a link, not body text."""
         return (
             f'QPushButton {{ border: none; background: transparent;'
-            f' color: {self.accent_border}; padding: 0px; }}'
+            f' color: {self.accent_border}; padding: 0px; min-width: 0px; min-height: 0px; }}'
             f'QPushButton:hover {{ text-decoration: underline; }}'
             f'QPushButton:disabled {{ color: {self.text_muted}; }}'
         )
@@ -599,8 +601,8 @@ class Theme:
     def disclosure_style(self) -> str:
         """Flat arrow-only QToolButton for disclosure / collapse controls."""
         return (
-            f'QToolButton {{ border: none; background: transparent; padding: 2px; }}'
-            f'QToolButton:hover {{ background: {self.collapse_handle_hover}; border-radius: 3px; }}'
+            f'QToolButton {{ border: none; background: transparent; padding: 3px; border-radius: 6px; }}'
+            f'QToolButton:hover {{ background: {self.collapse_handle_hover}; border-radius: 6px; }}'
         )
 
     def drag_target_border_style(self, selector: str) -> str:
@@ -620,9 +622,9 @@ class Theme:
             'QTabBar::tab {'
             ' background: transparent;'
             f' color: {self.text_muted};'
-            ' padding: 5px 14px;'
+            ' padding: 6px 14px;'
             f' border-radius: {self.radius_pill};'
-            ' margin: 2px 3px;'
+            ' margin: 2px 4px;'
             ' font-weight: 500;'
             ' border: 1px solid transparent;'
             '}'
@@ -647,7 +649,7 @@ class Theme:
             f' color: {self.text_secondary};'
             f' border: 1px solid {self.border_subtle};'
             f' border-radius: {self.radius_pill};'
-            ' padding: 3px 10px;'
+            ' padding: 0px 12px;'
             '}'
             f'QPushButton[iconOnly="true"] {{'
             ' padding: 0px;'
@@ -746,7 +748,8 @@ class Theme:
             f' border-radius: {self.radius_md};'
             f' background-color: {self.surface_canvas};'
             f' color: {self.text_primary};'
-            ' padding: 3px 10px;'
+            ' padding: 4px 10px;'
+            ' min-height: 18px;'
             '}'
             'QLineEdit:focus {'
             f' border: 1px solid {self.accent};'
@@ -756,7 +759,7 @@ class Theme:
             f' color: {self.text_primary};'
             f' border: 1px solid {self.border_field};'
             f' border-radius: {self.radius_pill};'
-            ' padding: 4px 12px;'
+            ' padding: 5px 14px;'
             ' min-height: 16px;'
             '}'
             'QPushButton[iconOnly="true"] {'
@@ -792,14 +795,15 @@ class Theme:
 
     def secondary_btn_style(self, font_height: int = None) -> str:
         """Sleek pill secondary button matching Houdini theme and SoulStory surfaces."""
-        pad = max(4, int(font_height * 0.3)) if font_height else 4
+        pad = max(5, int(font_height * 0.35)) if font_height else 5
         return (
             f'QPushButton {{'
             f' background-color: {self.button_bg};'
             f' color: {self.text_primary};'
             f' border: 1px solid {self.border_field};'
             f' border-radius: {self.radius_pill};'
-            f' padding: {pad}px 12px;'
+            f' padding: {pad}px 14px;'
+            ' min-height: 16px;'
             f'}}'
             f'QPushButton[iconOnly="true"] {{'
             ' padding: 0px;'
