@@ -9243,7 +9243,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._pref_sop_geo_import_mode = _FitComboBox()
         self._pref_sop_geo_import_mode.addItem('Ask on Drop (Menu)', 'ask')
         self._pref_sop_geo_import_mode.addItem('Simple (File / USD Import only)', 'simple')
-        self._pref_sop_geo_import_mode.addItem('Full (Transform, Attrib Delete, Material, OUT)', 'full')
+        self._pref_sop_geo_import_mode.addItem('Full (Transform 0.01 + Clean)', 'full')
         _cur_sop_mode = getattr(self, '_sop_geo_import_mode', 'ask') or 'ask'
         _sop_idx = self._pref_sop_geo_import_mode.findData(_cur_sop_mode)
         self._pref_sop_geo_import_mode.setCurrentIndex(_sop_idx if _sop_idx >= 0 else 0)

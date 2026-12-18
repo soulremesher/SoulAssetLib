@@ -174,6 +174,8 @@ class _FakeParentNet:
             default_parms['fileName'] = _FakeParm('fileName', is_file_ref=True)
         elif ntype == 'gltf':
             default_parms['filename'] = _FakeParm('filename', is_file_ref=True)
+        elif ntype == 'xform':
+            default_parms['scale'] = _FakeParm('scale', value=1.0, kind='Float')
         node = _FakeNode(name or ntype, ntype, default_parms, category=self._category)
         self.created.append(node)
         return node
@@ -343,6 +345,32 @@ class GeoSwapAndSimpleImportTests(unittest.TestCase):
             self.assertTrue(res.display_flag)
             self.assertTrue(res.render_flag)
             self.assertEqual(res.parm(expected_parm).eval(), f'$ASSETS/props/{fname}')
+
+    def test_full_import_creates_only_loader_xform_001_and_clean(self):
+        loader = asset_loader.AssetLoader()
+        loader.set_path_roots([('$ASSETS', 'F:/Assets')])
+
+        for fname, expected_type, expected_parm in (
+            ('chair.fbx', 'file', 'file'),
+            ('chair.usd', 'usdimport', 'filepath1'),
+        ):
+            parent = _FakeParentNet(category='Sop')
+            entry = AssetEntry(
+                'Chair', 'model', 'F:/Assets/props', '',
+                {'file': f'F:/Assets/props/{fname}', '_sop_import_mode': 'full'},
+            )
+            with patch.object(asset_loader, '_network_editor_pwd', return_value=parent), \
+                 patch.object(asset_loader, '_place_new_nodes'):
+                res = loader._load_model(entry, 'Karma', use_absolute=False, parent_override=parent)
+            self.assertEqual([n.type().name() for n in parent.created], [expected_type, 'xform', 'clean'])
+            loader_node, xform_node, clean_node = parent.created
+            self.assertIs(res, clean_node)
+            self.assertEqual(loader_node.parm(expected_parm).eval(), f'$ASSETS/props/{fname}')
+            self.assertIs(xform_node.inputs[0], loader_node)
+            self.assertEqual(xform_node.parm('scale').eval(), 0.01)
+            self.assertIs(clean_node.inputs[0], xform_node)
+            self.assertTrue(clean_node.display_flag)
+            self.assertTrue(clean_node.render_flag)
 
 
 class AuditFixTests(unittest.TestCase):

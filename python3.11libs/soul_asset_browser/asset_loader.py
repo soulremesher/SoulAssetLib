@@ -3944,7 +3944,7 @@ class AssetLoader:
             menu.setStyleSheet(theme.popup_menu_style())
 
             act_simple = menu.addAction(simple_lbl)
-            act_full = menu.addAction('Full Import (Transform, Attrib Delete, Material, OUT)')
+            act_full = menu.addAction('Full Import (Transform 0.01 + Clean)')
             pos = QCursor.pos()
             chosen = menu.exec(pos) if _PYSIDE6_AL else menu.exec_(pos)
             if chosen is act_simple:
@@ -7775,7 +7775,7 @@ class AssetLoader:
                                  anchor=file_node, layout=True, nodes=[file_node])
                 return file_node
 
-            if use_simple and not is_atlas:
+            if not is_atlas:
                 if ext in ('.usd', '.usdc', '.usda', '.usdz'):
                     file_node = parent.createNode('usdimport', safe_name)
                     file_node.parm('filepath1').set(resolved_path)
@@ -7792,12 +7792,25 @@ class AssetLoader:
                 else:
                     file_node = parent.createNode('file', safe_name)
                     file_node.parm('file').set(resolved_path)
-                file_node.setDisplayFlag(True)
-                file_node.setRenderFlag(True)
+                if use_simple:
+                    file_node.setDisplayFlag(True)
+                    file_node.setRenderFlag(True)
+                    sop_drop_pos = self._drop_pos_in_network() if parent is net_pwd else None
+                    _place_new_nodes(parent, existing_children, sop_drop_pos,
+                                     anchor=file_node, layout=True, nodes=[file_node])
+                    return file_node
+                xform = parent.createNode('xform', 'xform')
+                xform.setInput(0, file_node)
+                xform.parm('scale').set(0.01)
+                clean = parent.createNode('clean', 'clean')
+                clean.setInput(0, xform)
+                clean.setDisplayFlag(True)
+                clean.setRenderFlag(True)
+                all_nodes = [file_node, xform, clean]
                 sop_drop_pos = self._drop_pos_in_network() if parent is net_pwd else None
                 _place_new_nodes(parent, existing_children, sop_drop_pos,
-                                 anchor=file_node, layout=True, nodes=[file_node])
-                return file_node
+                                 anchor=file_node, layout=True, nodes=all_nodes)
+                return clean
 
             pre_nodes: list = []    # extra chain nodes (USD unpack, gltf path strip)
             rigged_upstream = None  # [fbxchar, clip, cycle, evaluate] for the rigged-FBX branch layout
