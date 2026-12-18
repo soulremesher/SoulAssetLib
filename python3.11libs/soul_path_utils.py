@@ -166,7 +166,10 @@ def env_relative_candidates(abs_path: str,
 def path_under(child: str, parent: str) -> bool:
     """True when *child* is *parent* or lies under it.
     Both must already be normcase(normpath(...))'d."""
-    return child == parent or child.startswith(parent + os.sep)
+    if not child or not parent:
+        return False
+    parent_prefix = parent if parent.endswith(os.sep) else parent + os.sep
+    return child == parent or child.startswith(parent_prefix)
 
 
 def paths_overlap(a: str, b: str) -> bool:

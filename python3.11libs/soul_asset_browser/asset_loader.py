@@ -1410,13 +1410,19 @@ def _parm_field_drop_at_screen(screen_pos) -> bool:
         return True
     try:
         x, y = screen_pos
-        for pane in hou.ui.curDesktop().paneTabs():
-            if pane.type() != hou.paneTabType.Parm:
+        tabs = list(hou.ui.floatingPaneTabs()) + list(hou.ui.paneTabs())
+        for pane in tabs:
+            try:
+                if pane.type() != hou.paneTabType.Parm:
+                    continue
+                if hasattr(pane, 'isCurrentTab') and not pane.isCurrentTab():
+                    continue
+                box = pane.qtScreenGeometry()
+                if (box.x() <= x <= box.x() + box.width()
+                        and box.y() <= y <= box.y() + box.height()):
+                    return True
+            except Exception:
                 continue
-            box = pane.qtScreenGeometry()
-            if (box.x() <= x <= box.x() + box.width()
-                    and box.y() <= y <= box.y() + box.height()):
-                return True
     except Exception:
         pass
     return False
@@ -1457,13 +1463,19 @@ def _parm_drop_target_node(screen_pos):
     its selection, since a parm popup can be open for an unselected node)."""
     try:
         x, y = screen_pos
-        for pane in hou.ui.curDesktop().paneTabs():
-            if pane.type() != hou.paneTabType.Parm:
+        tabs = list(hou.ui.floatingPaneTabs()) + list(hou.ui.paneTabs())
+        for pane in tabs:
+            try:
+                if pane.type() != hou.paneTabType.Parm:
+                    continue
+                if hasattr(pane, 'isCurrentTab') and not pane.isCurrentTab():
+                    continue
+                box = pane.qtScreenGeometry()
+                if (box.x() <= x <= box.x() + box.width()
+                        and box.y() <= y <= box.y() + box.height()):
+                    return pane.currentNode()
+            except Exception:
                 continue
-            box = pane.qtScreenGeometry()
-            if (box.x() <= x <= box.x() + box.width()
-                    and box.y() <= y <= box.y() + box.height()):
-                return pane.currentNode()
     except Exception:
         pass
     pane = _network_editor_at_screen(screen_pos)
@@ -1932,12 +1944,14 @@ def _network_editor_at_screen(pos):
         return None
     x, y = int(pos[0]), int(pos[1])
     try:
-        tabs = list(hou.ui.paneTabs()) + list(hou.ui.floatingPaneTabs())
+        tabs = list(hou.ui.floatingPaneTabs()) + list(hou.ui.paneTabs())
     except Exception:
         return None
     for pt in tabs:
         try:
             if pt.type() != hou.paneTabType.NetworkEditor:
+                continue
+            if hasattr(pt, 'isCurrentTab') and not pt.isCurrentTab():
                 continue
             if pt.qtScreenGeometry().contains(x, y):
                 return pt
@@ -2108,6 +2122,53 @@ def resolve_material_parent(parent):
     return mat
 
 
+_GEO_SWAP_NODE_PARMS = {
+    'file': 'file',
+    'filecache': 'file',
+    'filecache::2.0': 'file',
+    'usdimport': 'filepath1',
+    'alembic': 'fileName',
+    'gltf': 'filename',
+    'fbxcharacterimport': 'fbxfile',
+    'fbxanimimport': 'fbxfile',
+    'reference': 'filepath1',
+    'reference::2.0': 'filepath1',
+    'sublayer': 'filepath1',
+    'assetreference': 'filepath',
+    'configurelayer': 'savepath',
+}
+
+
+def _find_geo_file_parm(node):
+    """Return the geometry/file path parameter on *node* suitable for swap, or None."""
+    if node is None:
+        return None
+    try:
+        tname = (node.type().name() or '').lower()
+    except Exception:
+        return None
+    base_tname = tname.split('::', 1)[0]
+    parm_name = _GEO_SWAP_NODE_PARMS.get(tname) or _GEO_SWAP_NODE_PARMS.get(base_tname)
+    if parm_name:
+        try:
+            p = node.parm(parm_name)
+            if p is not None:
+                return p
+        except Exception:
+            pass
+    for cand in ('file', 'filepath1', 'filepath', 'fileName', 'filename'):
+        try:
+            p = node.parm(cand)
+            if p is None:
+                continue
+            pt = p.parmTemplate()
+            if pt is not None and pt.stringType() == hou.stringParmType.FileReference:
+                return p
+        except Exception:
+            continue
+    return None
+
+
 def _to_relative_path(file_path: str, allow_spaces: bool = False) -> str:
     norm_file = os.path.normpath(file_path)
     input_has_space = ' ' in file_path
@@ -2119,8 +2180,8 @@ def _to_relative_path(file_path: str, allow_spaces: bool = False) -> str:
         if root:
             try:
                 rel = os.path.relpath(norm_file, os.path.normpath(root))
-                if not rel.startswith('..'):
-                    result = '${}/{}'.format(var, rel.replace('\\', '/'))
+                if rel != os.pardir and not rel.startswith(os.pardir + os.sep):
+                    result = f'${var}' if rel == '.' else '${}/{}'.format(var, rel.replace('\\', '/'))
                     if allow_spaces or ' ' not in result or input_has_space:
                         return result
             except ValueError:
@@ -3132,6 +3193,8 @@ class AssetLoader:
         self._instancing_sop_mode: str = DEFAULT_SOP_MODE
         self._mat_path_relative: bool = True
         self._simple_import: bool = False
+        self._sop_geo_import_mode: str = 'ask'   # 'ask' | 'simple' | 'full'
+        self._batch_sop_import_mode: Optional[str] = None
         self._split_pieces: str = 'sop'          # 'off' | 'sop' | 'obj'
         # USD/LOPs model import mode: 'auto' | 'bake' | 'sopcreate'
         self._usd_import_mode: str = 'auto'
@@ -3508,6 +3571,7 @@ class AssetLoader:
         viewport_thumbs.suspend()
         self._in_batch = True
         self._batch_single_usd_node = single_usd_node
+        self._batch_sop_import_mode = None
         self.import_notes = []
         self._lop_material_parent = None
         self._palette_export_mode = None
@@ -3530,6 +3594,7 @@ class AssetLoader:
         finally:
             self._in_batch = False
             self._batch_single_usd_node = None
+            self._batch_sop_import_mode = None
             self._lop_material_parent = None
             self._batch_matlib_before = None
             self._batch_obj_materials = set()
@@ -3797,6 +3862,10 @@ class AssetLoader:
         self.set_uv_mode(cfg.get('uv_mode', 'uv'))
         self.set_mat_path_relative(cfg.get('mat_path_relative', True))
         self.set_simple_import(cfg.get('simple_import', False))
+        mode = cfg.get('sop_geo_import_mode')
+        if mode is None:
+            mode = 'simple' if cfg.get('simple_import', False) else 'ask'
+        self.set_sop_geo_import_mode(mode)
         self.set_split_pieces(cfg.get('split_pieces', 'sop'))
         self.set_usd_import_mode(cfg.get('usd_import_mode', 'auto'))
         self.set_usd_compose_mode(cfg.get('usd_compose_mode', 'reference'))
@@ -3817,9 +3886,108 @@ class AssetLoader:
         self._mat_path_relative = enabled
 
     def set_simple_import(self, enabled: bool):
-        """When True, geometry imports are just a file/alembic SOP + OUT null —
-        no xform, attribdelete, material, matchsize, or connectivity nodes."""
-        self._simple_import = enabled
+        """When True, geometry imports are just the single loader SOP —
+        no unpackusd, xform, attribdelete, material, matchsize, or OUT null."""
+        self._simple_import = bool(enabled)
+
+    def set_sop_geo_import_mode(self, mode: str):
+        """'ask' (popup menu on drop) | 'simple' (loader node only) | 'full' (full chain)."""
+        val = str(mode or 'ask').strip().lower()
+        self._sop_geo_import_mode = val if val in ('ask', 'simple', 'full') else 'ask'
+
+    def _prompt_sop_geo_import_mode(self, entry: AssetEntry, ext: str) -> str:
+        """Return 'simple', 'full', or '' (cancelled) for a SOP geo import."""
+        override = (entry.metadata or {}).get('_sop_import_mode')
+        if override:
+            val = str(override).strip().lower()
+            if val in ('cancel', 'none', 'abort'):
+                return ''
+            if val in ('simple', 'full'):
+                return val
+
+        if self._sop_geo_import_mode in ('simple', 'full'):
+            return self._sop_geo_import_mode
+        if self._simple_import:
+            return 'simple'
+        if self._batch_sop_import_mode in ('simple', 'full'):
+            return self._batch_sop_import_mode
+
+        try:
+            ui_ok = bool(hou.isUIAvailable())
+        except Exception:
+            ui_ok = False
+        if not ui_ok:
+            return 'simple' if self._simple_import else 'full'
+
+        if ext in ('.usd', '.usdc', '.usda', '.usdz'):
+            simple_lbl = 'Simple Import (USD Import only)'
+        elif ext == '.abc':
+            simple_lbl = 'Simple Import (Alembic SOP only)'
+        elif ext in ('.gltf', '.glb'):
+            simple_lbl = 'Simple Import (glTF SOP only)'
+        else:
+            simple_lbl = 'Simple Import (File SOP only)'
+
+        try:
+            try:
+                from PySide6.QtWidgets import QMenu
+                from PySide6.QtGui import QCursor
+            except ImportError:
+                from PySide2.QtWidgets import QMenu
+                from PySide2.QtGui import QCursor
+            from .theme import theme
+
+            parent_win = None
+            with contextlib.suppress(Exception):
+                parent_win = hou.qt.mainWindow()
+            menu = QMenu(parent_win)
+            menu.setStyleSheet(theme.popup_menu_style())
+
+            act_simple = menu.addAction(simple_lbl)
+            act_full = menu.addAction('Full Import (Transform, Attrib Delete, Material, OUT)')
+            pos = QCursor.pos()
+            chosen = menu.exec(pos) if _PYSIDE6_AL else menu.exec_(pos)
+            if chosen is act_simple:
+                choice = 'simple'
+            elif chosen is act_full:
+                choice = 'full'
+            else:
+                return ''
+            if getattr(self, '_in_batch', False):
+                self._batch_sop_import_mode = choice
+            return choice
+        except Exception:
+            return 'full'
+
+    def _try_swap_geo_node(self, entry: AssetEntry, renderer_name: str, use_absolute: bool) -> bool:
+        """When dropping a geo file directly onto an existing file/usdimport/alembic/gltf/reference
+        node (or its Parameter Pane), replace its file path with the $VAR-relativized path."""
+        if entry is None or (entry.metadata or {}).get('_force_material'):
+            return False
+        if entry.asset_type not in ('model', 'plant'):
+            return False
+        src_path = (entry.metadata or {}).get('file', '')
+        if not src_path:
+            return False
+        hit = self._drop_hit_node()
+        if hit is None:
+            return False
+        parm = _find_geo_file_parm(hit)
+        if parm is None:
+            return False
+        try:
+            if parm.isLocked():
+                return False
+        except Exception:
+            pass
+        path_val = src_path if use_absolute else self._relativize(src_path, allow_spaces=True)
+        try:
+            with hou.undos.group('SoulAssetLib: Replace File Path'):
+                parm.set(path_val)
+            self._set_status_msg(f'Updated {hit.name()}.{parm.name()} \u2192 {path_val}')
+            return True
+        except Exception:
+            return False
 
     def set_split_pieces(self, mode: str):
         """'off' | 'sop' (one blast -> OUT_<piece> branch per piece beside the merged
@@ -3995,11 +4163,11 @@ class AssetLoader:
                 rel = os.path.relpath(norm_file, norm_root)
             except ValueError:
                 continue
-            if rel.startswith('..'):
+            if rel == os.pardir or rel.startswith(os.pardir + os.sep):
                 continue
             if raw.startswith('$'):
                 prefix = raw.rstrip('/\\').replace('\\', '/')
-                result = '{}/{}'.format(prefix, rel.replace('\\', '/'))
+                result = prefix if rel == '.' else '{}/{}'.format(prefix, rel.replace('\\', '/'))
                 if allow_spaces or ' ' not in result or input_has_space:
                     return result
             else:
@@ -4010,8 +4178,8 @@ class AssetLoader:
             try:
                 rel = os.path.relpath(os.path.normpath(path),
                                       os.path.normpath(hip_root))
-                if not rel.startswith('..'):
-                    return '$HIP/' + rel.replace('\\', '/')
+                if rel != os.pardir and not rel.startswith(os.pardir + os.sep):
+                    return '$HIP' if rel == '.' else '$HIP/' + rel.replace('\\', '/')
             except ValueError:
                 pass
 
@@ -4371,8 +4539,11 @@ class AssetLoader:
             converted = for_import(source)
             if not converted:
                 return
+            new_meta = dict(entry.metadata or {})
+            new_meta['file'] = converted
+            new_meta['blend_source'] = source
             entry = replace(entry, asset_type='model', folder_path=os.path.dirname(converted),
-                            metadata={'file': converted, 'blend_source': source})
+                            metadata=new_meta)
         from .libraries import obj_mtl
         if obj_mtl.materials(entry)[2]:
             self._note('{}: some material settings could not be loaded. Check the material and texture paths.'.format(entry.name))
@@ -7442,6 +7613,9 @@ class AssetLoader:
     def _load_model(self, entry: AssetEntry, renderer_name: str, use_absolute: bool = False,
                     parent_override=None, build_instances=True):
         is_atlas = self._entry_is_atlas(entry)
+        # Drop directly onto an existing file/usdimport/alembic/gltf/reference node → replace path with $VAR
+        if parent_override is None and not is_atlas and self._try_swap_geo_node(entry, renderer_name, use_absolute):
+            return
         # Model-with-vars: the plant loader owns the per-Var import.
         if entry.metadata.get('vars') and not is_atlas:
             self._load_plant(entry, renderer_name, use_absolute=use_absolute)
@@ -7537,13 +7711,22 @@ class AssetLoader:
                     )
                 return
 
+        is_vdb_check = (is_vdb(file_path) or is_vdb(resolved_path)
+                        or ext == '.vdb' or entry.metadata.get('format') == 'vdb')
+        use_simple = bool(self._simple_import)
+        if not is_vdb_check and not is_atlas:
+            chosen_mode = self._prompt_sop_geo_import_mode(entry, ext)
+            if not chosen_mode:
+                return None
+            use_simple = (chosen_mode == 'simple')
+
         with hou.undos.group('SoulAssetLib: Import Model'):
             piece_net = None   # the subnet SoulAssetLib made for OBJ Network mode, never a user's
             # Create Instances scatters the asset from inside the container; piece
             # objects would hide that output and show the un-instanced originals.
-            obj_pieces = (self._split_pieces == 'obj' and not self._simple_import
+            obj_pieces = (self._split_pieces == 'obj' and not use_simple
                           and not entry.metadata.get('create_instances', False))
-            if (self._split_pieces == 'obj' and not self._simple_import
+            if (self._split_pieces == 'obj' and not use_simple
                     and entry.metadata.get('create_instances', False)):
                 self._note('{}: Create Instances on — piece objects skipped'.format(entry.name))
             if parent_override is not None:
@@ -7585,6 +7768,30 @@ class AssetLoader:
                         file_node.parm('loadtype').set('packedseq')
                         if seq_fr:
                             file_node.parmTuple('f').set((seq_fr[0], seq_fr[1]))
+                file_node.setDisplayFlag(True)
+                file_node.setRenderFlag(True)
+                sop_drop_pos = self._drop_pos_in_network() if parent is net_pwd else None
+                _place_new_nodes(parent, existing_children, sop_drop_pos,
+                                 anchor=file_node, layout=True, nodes=[file_node])
+                return file_node
+
+            if use_simple and not is_atlas:
+                if ext in ('.usd', '.usdc', '.usda', '.usdz'):
+                    file_node = parent.createNode('usdimport', safe_name)
+                    file_node.parm('filepath1').set(resolved_path)
+                elif ext == '.abc':
+                    file_node = parent.createNode('alembic', safe_name)
+                    p = file_node.parm('fileName')
+                    if p is not None:
+                        p.set(resolved_path)
+                elif ext in ('.gltf', '.glb'):
+                    file_node = parent.createNode('gltf', safe_name)
+                    p = file_node.parm('filename')
+                    if p is not None:
+                        p.set(resolved_path)
+                else:
+                    file_node = parent.createNode('file', safe_name)
+                    file_node.parm('file').set(resolved_path)
                 file_node.setDisplayFlag(True)
                 file_node.setRenderFlag(True)
                 sop_drop_pos = self._drop_pos_in_network() if parent is net_pwd else None
@@ -11531,11 +11738,8 @@ class AssetLoader:
                 current = tail_nodes[0]
 
             if self._simple_import:
-                out_null = parent.createNode('null', 'OUT_{}'.format(safe_name))
-                out_null.setInput(0, current)
-                out_null.setDisplayFlag(True)
-                out_null.setRenderFlag(True)
-                all_new_sops.append(out_null)
+                current.setDisplayFlag(True)
+                current.setRenderFlag(True)
                 parent.layoutChildren(tuple(all_new_sops))
                 if existing_children:
                     try:

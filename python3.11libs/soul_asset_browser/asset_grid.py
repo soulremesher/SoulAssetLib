@@ -593,6 +593,7 @@ class ThumbnailLoader(QObject):
         self._ready: list = []
         self._active_workers: int = 0
         self._generation: int = 0
+        self._stopping: bool = False
         self._flush_scheduled: bool = False
         self._flush_timer = QTimer(self)
         self._flush_timer.setSingleShot(True)
@@ -600,6 +601,25 @@ class ThumbnailLoader(QObject):
         self._flush_timer.timeout.connect(self._flush)
         _queued = Qt.ConnectionType.QueuedConnection if _PYSIDE6 else Qt.QueuedConnection
         self._arm_flush_signal.connect(self._arm_flush_timer, _queued)
+
+    def shutdown(self, wait: bool = True):
+        """Stop queuing new decodes, cancel pending work, and drain the thread pool."""
+        with self._lock:
+            self._stopping = True
+            self._generation += 1
+            self._stack.clear()
+            self._in_flight.clear()
+            self._ready.clear()
+            self._flush_scheduled = False
+        try:
+            self._flush_timer.stop()
+        except Exception:
+            pass
+        if wait:
+            try:
+                self._pool.waitForDone()
+            except Exception:
+                pass
 
     def set_generation(self, generation: int):
         with self._lock:
@@ -624,7 +644,7 @@ class ThumbnailLoader(QObject):
             return
         req_key = (generation, preview_path, target_edge)
         with self._lock:
-            if generation != self._generation or req_key in self._in_flight:
+            if self._stopping or generation != self._generation or req_key in self._in_flight:
                 return
             self._in_flight.add(req_key)
             self._stack.append((generation, row, preview_path, cache_root, target_edge, is_remote, is_deferred))
@@ -638,7 +658,7 @@ class ThumbnailLoader(QObject):
         try:
             while True:
                 with self._lock:
-                    if not self._stack:
+                    if self._stopping or not self._stack:
                         self._active_workers = max(0, self._active_workers - 1)
                         return
                     job = self._stack.pop()
@@ -656,7 +676,7 @@ class ThumbnailLoader(QObject):
                 if img is None or img.isNull():
                     continue
                 with self._lock:
-                    if generation != self._generation:
+                    if self._stopping or generation != self._generation:
                         continue
                     self._ready.append((generation, row, (pp, edge), img))
                     schedule = not self._flush_scheduled
@@ -664,7 +684,10 @@ class ThumbnailLoader(QObject):
                         self._flush_scheduled = True
                 if schedule:
                     # Marshal via Qt queued signal so QTimer runs on the GUI thread, never a QThreadPool thread.
-                    self._arm_flush_signal.emit()
+                    try:
+                        self._arm_flush_signal.emit()
+                    except RuntimeError:
+                        return
         except Exception:
             with self._lock:
                 self._active_workers = max(0, self._active_workers - 1)
@@ -1441,7 +1464,17 @@ class _DraggableListWidget(QListView):
 
         mime = QMimeData()
         if paths:
-            mime.setText('\n'.join(paths))
+            rel_fn = getattr(self.parent(), '_relativize_fn', None)
+            text_paths = []
+            for p in paths:
+                tp = p
+                if callable(rel_fn):
+                    try:
+                        tp = rel_fn(p) or p
+                    except Exception:
+                        tp = p
+                text_paths.append(tp.replace('\\', '/'))
+            mime.setText('\n'.join(text_paths))
             mime.setUrls([QUrl.fromLocalFile(p) for p in paths])
 
         # Internal type — list of payload dicts, read by DropInterceptor
@@ -2244,7 +2277,7 @@ class AssetGridWidget(QWidget):
             import hou
             if event.mimeData().hasFormat(hou.qt.mimeType.nodePath):
                 raw = bytes(event.mimeData().data(hou.qt.mimeType.nodePath)).decode('utf-8')
-                nodes = [n for p in raw.split('\t')
+                nodes = [n for p in raw.replace('\n', '\t').split('\t')
                          if (n := hou.node(p.strip())) is not None]
                 if nodes:
                     pos = event.position().toPoint() if hasattr(event, 'position') else event.pos()
@@ -2349,8 +2382,6 @@ class AssetGridWidget(QWidget):
         self._list.itemDoubleClicked.connect(self._on_item_double_clicked)
         self._list.favorite_toggle_requested.connect(self.favorite_toggle_requested)
         self._list.ne_nodes_dropped.connect(self._on_list_node_drop)
-        self._list.verticalScrollBar().valueChanged.connect(self._on_view_scrolled)
-        self._list.horizontalScrollBar().valueChanged.connect(self._on_view_scrolled)
         self._list.setContextMenuPolicy(
             Qt.ContextMenuPolicy.CustomContextMenu if _PYSIDE6 else Qt.CustomContextMenu
         )
@@ -2651,95 +2682,27 @@ class AssetGridWidget(QWidget):
         model.notify_entries_updated(matched)
         self._list.viewport().update()
 
-    def cancel_thumbnail_updates(self):
+    def cancel_thumbnail_updates(self, shutdown: bool = False):
         self._thumb_queue_generation += 1
         self._thumb_queue.clear()
         self._thumb_cache_queue.clear()
         self._thumb_refresh_ids.clear()
         self._thumb_queue_index = 0
         self._thumb_batch_scheduled = False
-
-    def _schedule_thumb_batch(self, delay_ms: int, generation=None):
-        if self._thumb_batch_scheduled:
-            return
-        self._thumb_batch_scheduled = True
-        QTimer.singleShot(delay_ms, lambda g=generation: self._load_thumb_batch(g))
-
-    def _on_view_scrolled(self):
-        if not self._thumb_queue:
-            return
-        self._thumb_visible_dirty = True
-        self._schedule_thumb_batch(0, self._thumb_queue_generation)
-
-    def _visible_thumb_item_ids(self) -> set:
-        # indexAt-bounded: O(visible) instead of a visualItemRect walk over all
-        # items (2.25ms per scroll tick at 3k items). Probes dodge inter-item
-        # spacing; if every probe lands in a gap, fall back to the full scan.
-        lst = self._list
-        rect = lst.viewport().rect()
-        out = set()
-        sp = lst.spacing() + 1
-        start = None
-        for probe in (rect.topLeft(),
-                      QPoint(rect.left() + sp, rect.top() + sp),
-                      QPoint(rect.center().x(), rect.top() + sp),
-                      rect.center()):
-            idx = lst.indexAt(probe)
-            if idx.isValid():
-                start = idx.row()
-                break
-        if start is None:
-            for i in range(lst.count()):
-                item = lst.item(i)
-                if item is not None and lst.visualItemRect(item).intersects(rect):
-                    out.add(id(item))
-            return out
-        while start > 0:
-            item = lst.item(start - 1)
-            if item is None or lst.visualItemRect(item).bottom() < rect.top():
-                break
-            start -= 1
-        bottom = rect.bottom()
-        for i in range(start, lst.count()):
-            item = lst.item(i)
-            if item is None:
-                continue
-            r = lst.visualItemRect(item)
-            if r.top() > bottom:
-                break
-            if r.intersects(rect):
-                out.add(id(item))
-        return out
-
-    def _prioritize_visible_thumbs(self) -> None:
-        if not self._thumb_queue or self._thumb_queue_index >= len(self._thumb_queue):
-            return
-        visible_ids = self._visible_thumb_item_ids()
-        self._thumb_visible_item_ids = visible_ids
-        if not visible_ids:
-            return
-        prefix = self._thumb_queue[:self._thumb_queue_index]
-        visible = []
-        rest = []
-        for pair in self._thumb_queue[self._thumb_queue_index:]:
-            _entry, item = pair
-            if id(item) in visible_ids:
-                visible.append(pair)
+        loader = getattr(self, '_thumb_loader', None)
+        if loader is not None:
+            if shutdown:
+                loader.shutdown(wait=True)
             else:
-                rest.append(pair)
-        if visible:
-            self._thumb_queue = prefix + visible + rest
+                loader.set_generation(self._thumb_queue_generation)
 
     def _request_uncached_thumbnail_cache(self, generation=None):
         if generation != getattr(self, '_thumb_queue_generation', None):
             return
         if not self._cache_root or not self._thumb_cache_queue:
             return
-        if self._thumb_visible_dirty:
-            self._thumb_visible_dirty = False
-            if self._thumb_queue:
-                self._prioritize_visible_thumbs()
-                self._thumb_cache_queue = list(self._thumb_queue)
+        # Hand candidates directly to ThumbnailCacheWorker, which already checks
+        # is_cached() off the GUI thread — avoids thousands of synchronous stat() calls.
         from .renderer_icons import is_virtual
         pending = []
         for item in self._thumb_cache_queue:
@@ -2749,84 +2712,12 @@ class AssetGridWidget(QWidget):
             pp = entry.preview_path
             if not pp or is_virtual(pp):
                 continue
-            if (getattr(entry, 'preview_is_remote', False) or getattr(entry, '_session_preview_deferred', False)):
-                if (getattr(entry, '_session_thumbnail_stale', None) == pp
-                        or self._cached_thumb_if_local(pp) is None):
-                    pending.append(entry)
-            elif not self._is_cached_fast(pp):
-                pending.append(entry)
+            if pp in self._known_cached_paths and getattr(entry, '_session_thumbnail_stale', None) != pp:
+                continue
+            pending.append(entry)
         self._thumb_cache_queue = []
         if pending:
             self.request_thumbnail_cache.emit(pending)
-
-    def _load_thumb_batch(self, generation=None):
-        """Load thumbnails in small paced batches, yielding between frames.
-
-        Only icons that are cheap on the main thread are loaded here: virtual
-        renderer icons and previews that already have a pre-scaled disk cache.
-        Uncached previews (full-resolution source images) would block the UI
-        decoding/scaling on the main thread — those are collected and handed to
-        a background scaler via request_thumbnail_cache, then filled in by
-        apply_cached_icons once cached."""
-        if generation != getattr(self, '_thumb_queue_generation', None):
-            return
-        self._thumb_batch_scheduled = False
-        if self._thumb_visible_dirty:
-            self._thumb_visible_dirty = False
-            self._prioritize_visible_thumbs()
-        from .renderer_icons import is_virtual
-        start_time = time.perf_counter()
-        processed = 0   # counts only decodes (misses); memo hits don't advance this, see elif below
-        while self._thumb_queue_index < len(self._thumb_queue):
-            elapsed_ms = (time.perf_counter() - start_time) * 1000.0
-            if elapsed_ms >= _THUMB_BATCH_MS_HITS:
-                break   # absolute ceiling — guards a huge run of memo hits, which never trips the check below
-            if processed >= _THUMB_BATCH_MAX or (processed and elapsed_ms >= _THUMB_BATCH_MS):
-                break
-            entry, item = self._thumb_queue[self._thumb_queue_index]
-            self._thumb_queue_index += 1
-            if item is None:
-                continue
-            pp = entry.preview_path
-            if not pp:
-                continue
-            try:
-                if id(entry) in self._thumb_refresh_ids:
-                    self._thumb_refresh_ids.discard(id(entry))
-                    _gray_cache_drop(pp)
-                prepared_image = getattr(entry, '_session_preview_image', None)
-                if prepared_image is not None and prepared_image[0] == pp:
-                    item.setIcon(QIcon(QPixmap.fromImage(prepared_image[1])))
-                    processed += 1
-                elif is_virtual(pp) or (not self._cache_root and not getattr(entry, '_session_preview_deferred', False)):
-                    # virtual icons are cheap; with no cache configured we have no
-                    # choice but to decode inline (legacy behaviour).
-                    item.setIcon(self._load_icon(pp))
-                    processed += 1
-                elif (getattr(entry, 'preview_is_remote', False) or getattr(entry, '_session_preview_deferred', False)):
-                    # is_cached would stat the NAS source — load only if the local cache file exists; the worker fills the rest
-                    if self._cached_thumb_if_local(pp) is not None:
-                        item.setIcon(self._load_icon(pp, is_remote=True))
-                        processed += 1
-                elif self._is_cached_fast(pp):
-                    cached = cache_path_for(pp, self._cache_root)
-                    key = _icon_cache_key(cached)
-                    memo_icon = _icon_cache.get(key) if key is not None else None
-                    if memo_icon is not None:
-                        item.setIcon(memo_icon)          # already decoded this session — skip the paced budget entirely
-                    else:
-                        item.setIcon(self._load_icon(pp))  # decodes (and memoizes) inside _load_icon -> _cached_icon
-                        processed += 1
-                elif os.path.isfile(pp):
-                    item.setIcon(self._load_icon(pp))
-                    processed += 1
-            except RuntimeError:
-                return  # C++ items died under us (hot-reload destroyed the old grid while a pending singleShot batch fired)
-        if self._thumb_queue_index < len(self._thumb_queue):
-            self._schedule_thumb_batch(_THUMB_BATCH_DELAY_MS, generation)
-            return
-        self._thumb_queue = []
-        self._thumb_queue_index = 0
 
     def apply_cached_icons(self, entries, request_cache=False):
         if not entries:

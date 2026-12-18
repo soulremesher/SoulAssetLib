@@ -332,7 +332,7 @@ class PaneToggleTests(unittest.TestCase):
         pane._tabs = [parm_tab, browser_tab]
         pane._current = parm_tab
 
-        created_panel = SimpleNamespace(name='created')
+        created_panel = SimpleNamespace(name='created', _content=SimpleNamespace(name='content'))
 
         def _activate_browser():
             browser_tab.activated_count += 1
@@ -379,7 +379,7 @@ class PaneToggleTests(unittest.TestCase):
         old_panel = getattr(hou.session, 'soul_asset_browser_panel', None)
         try:
             # Already started: should not touch tabs
-            hou.session.soul_asset_browser_panel = SimpleNamespace(name='already')
+            hou.session.soul_asset_browser_panel = SimpleNamespace(name='already', _content=SimpleNamespace(name='content'))
             with patch.object(hou, 'isUIAvailable', return_value=True):
                 self.assertTrue(pane_toggle.ensure_docked_panel_started(desktop_with_tab))
             self.assertEqual(browser_tab.activated_count, 0)
@@ -401,7 +401,7 @@ class PaneToggleTests(unittest.TestCase):
         pane._tabs = [parm_tab, browser_tab]
         pane._current = parm_tab
 
-        created_panel = SimpleNamespace(name='deferred_created')
+        created_panel = SimpleNamespace(name='deferred_created', _content=SimpleNamespace(name='content'))
         pump_calls = {'n': 0}
 
         def _process_events():

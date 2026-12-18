@@ -370,25 +370,39 @@ def capture_for_asset(nodes, label: str) -> dict:
     return payload
 
 
-def _apply_parms_to_node(node, parms_dict: dict) -> list:
-    """Apply a {parm_name: spec} dictionary to *node* safely."""
+def _apply_parms_to_node(node, parms_dict: dict):
+    """Apply a {parm_name: spec} dictionary to *node* safely.
+
+    Returns (applied_names, skipped_pairs).
+    """
     applied = []
+    skipped = []
     if node is None or not parms_dict:
-        return applied
+        return applied, skipped
     for name, spec in parms_dict.items():
         try:
             parm = node.parm(name)
             if parm is None:
+                skipped.append((name, 'missing parameter'))
                 continue
             if _kind(parm) != spec.get('kind'):
+                skipped.append((name, 'different parameter type'))
                 continue
-            if parm.isLocked() or parm.keyframes():
+            if parm.isLocked():
+                skipped.append((name, 'locked'))
+                continue
+            if parm.keyframes():
+                skipped.append((name, 'animated or driven by an expression'))
+                continue
+            if spec.get('kind') == 'Menu' and list(parm.parmTemplate().menuItems()) != spec.get('menu', []):
+                skipped.append((name, 'different menu choices'))
                 continue
             _set(parm, spec['kind'], spec['value'])
             applied.append(name)
-        except Exception:
+        except Exception as exc:
+            skipped.append((name, str(exc)))
             continue
-    return applied
+    return applied, skipped
 
 
 def apply_to_asset_nodes(target_nodes, preset_data: dict) -> dict:
@@ -404,6 +418,7 @@ def apply_to_asset_nodes(target_nodes, preset_data: dict) -> dict:
         return {'applied': [], 'skipped': []}
 
     applied = []
+    skipped = []
     preset_name = preset_data.get('name', 'Preset')
     with hou.undos.group('SoulAssetLib: Apply Preset ' + str(preset_name)):
         node_presets = preset_data.get('node_presets')
@@ -420,19 +435,27 @@ def apply_to_asset_nodes(target_nodes, preset_data: dict) -> dict:
                 if match is not None:
                     if match in remaining:
                         remaining.remove(match)
-                    applied.extend(_apply_parms_to_node(match, np_spec.get('parameters', {})))
+                    a, s = _apply_parms_to_node(match, np_spec.get('parameters', {}))
+                    applied.extend(a)
+                    skipped.extend(s)
                     for rel_path, c_spec in (np_spec.get('child_parameters') or {}).items():
                         child_node = getattr(match, 'node', lambda _p: None)(rel_path)
                         if child_node is not None:
-                            applied.extend(_apply_parms_to_node(child_node, c_spec.get('parameters', {})))
+                            ca, cs = _apply_parms_to_node(child_node, c_spec.get('parameters', {}))
+                            applied.extend(ca)
+                            skipped.extend(cs)
         else:
             root = target_nodes[0]
-            applied.extend(_apply_parms_to_node(root, preset_data.get('parameters', {})))
+            a, s = _apply_parms_to_node(root, preset_data.get('parameters', {}))
+            applied.extend(a)
+            skipped.extend(s)
             for rel_path, c_spec in (preset_data.get('child_parameters') or {}).items():
                 child_node = getattr(root, 'node', lambda _p: None)(rel_path)
                 if child_node is not None:
-                    applied.extend(_apply_parms_to_node(child_node, c_spec.get('parameters', {})))
-    return {'applied': applied, 'skipped': []}
+                    ca, cs = _apply_parms_to_node(child_node, c_spec.get('parameters', {}))
+                    applied.extend(ca)
+                    skipped.extend(cs)
+    return {'applied': applied, 'skipped': skipped}
 
 
 def asset_presets_file(asset_path) -> Path:
@@ -517,6 +540,11 @@ def save_asset_preset(asset_path, preset_data: dict) -> dict:
     if not updated:
         existing.append(payload)
     _write_asset_presets_list(asset_path, existing)
+    try:
+        from soul_asset_browser.preset_index import invalidate_preset_index
+        invalidate_preset_index(str(asset_path))
+    except Exception:
+        pass
     return payload
 
 
@@ -542,6 +570,11 @@ def rename_asset_preset(asset_path, old_name: str, new_name: str) -> bool:
             item['name'] = new_name
             break
     _write_asset_presets_list(asset_path, filtered)
+    try:
+        from soul_asset_browser.preset_index import invalidate_preset_index
+        invalidate_preset_index(str(asset_path))
+    except Exception:
+        pass
     return True
 
 
@@ -557,5 +590,10 @@ def delete_asset_preset(asset_path, preset_name: str) -> bool:
     if len(remaining) == len(existing):
         return False
     _write_asset_presets_list(asset_path, remaining)
+    try:
+        from soul_asset_browser.preset_index import invalidate_preset_index
+        invalidate_preset_index(str(asset_path))
+    except Exception:
+        pass
     return True
 

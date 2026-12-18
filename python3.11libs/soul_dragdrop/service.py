@@ -193,7 +193,7 @@ class DropService(QObject):
             # parameter drags (no urls) bail here, so the hot DragMove path during
             # those never reads soul_dragdrop.json.
             md = event.mimeData() if hasattr(event, 'mimeData') else None
-            if md is None or not md.hasUrls():
+            if md is None or md.hasFormat('application/x-soul-asset-json') or not md.hasUrls():
                 return False
             if not _load_enabled(refresh=(t == _EVT_DRAG_ENTER)):
                 return False
@@ -216,8 +216,20 @@ class DropService(QObject):
                 self._drop_handled = True
                 try:
                     consumer.accept(paths, ctx)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    try:
+                        from soul_asset_browser import debug_log
+                        debug_log.exc('external_drop_accept', error=str(exc))
+                    except Exception:
+                        pass
+                    try:
+                        import hou
+                        hou.ui.setStatusMessage(
+                            f'SoulAssetLib: Drop failed — {exc}',
+                            severity=hou.severityType.Warning,
+                        )
+                    except Exception:
+                        pass
             event.acceptProposedAction()
             return True
         except Exception:
@@ -229,7 +241,7 @@ class DropService(QObject):
             try:
                 import hou
                 net_type = hou.paneTabType.NetworkEditor
-                for pt in list(hou.ui.paneTabs()) + list(hou.ui.floatingPaneTabs()):
+                for pt in list(hou.ui.floatingPaneTabs()) + list(hou.ui.paneTabs()):
                     try:
                         if pt.type() == net_type and pt.isCurrentTab():
                             g = pt.qtScreenGeometry()

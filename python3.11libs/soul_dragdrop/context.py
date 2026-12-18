@@ -30,12 +30,14 @@ def network_editor_at_screen(screen_pos):
         return None
     x, y = int(screen_pos[0]), int(screen_pos[1])
     try:
-        tabs = list(hou.ui.paneTabs()) + list(hou.ui.floatingPaneTabs())
+        tabs = list(hou.ui.floatingPaneTabs()) + list(hou.ui.paneTabs())
     except Exception:
         return None
     for pt in tabs:
         try:
             if pt.type() != hou.paneTabType.NetworkEditor:
+                continue
+            if hasattr(pt, 'isCurrentTab') and not pt.isCurrentTab():
                 continue
             if pt.qtScreenGeometry().contains(x, y):
                 return pt

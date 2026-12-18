@@ -686,6 +686,30 @@ def load_scan_cache(provider: LibraryProvider,
         return None
 
 
+def load_scan_cache_fast(provider: LibraryProvider,
+                         cache_dir: str) -> Optional[List[AssetEntry]]:
+    """Return cached entries without running a directory fingerprint walk.
+
+    Intended for cold-start UI paths (e.g. Quick Search) where responsiveness
+    matters more than verifying live filesystem mtimes. Falls back to the
+    previous identity cache when the current identity file is unavailable.
+    """
+    if getattr(provider, 'cache_disabled', False) or not cache_dir:
+        return None
+    path = _cache_file(provider, cache_dir)
+    if os.path.isfile(path):
+        try:
+            with open(path, 'r', encoding='utf-8') as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and data.get('schema_version') == _SCHEMA_VERSION:
+                raw_entries = data.get('entries', [])
+                if isinstance(raw_entries, list):
+                    return [_entry_from_dict(d, provider) for d in raw_entries]
+        except Exception as exc:
+            _record_miss(provider.name, 'fast cache read failed: {!r}'.format(exc))
+    return load_stale_scan_cache(provider, cache_dir)
+
+
 def load_offline_scan_cache(provider: LibraryProvider,
                             cache_dir: str) -> Optional[List[AssetEntry]]:
     """Last-good listing while the remote is unreachable: current identity,

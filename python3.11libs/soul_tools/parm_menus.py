@@ -64,7 +64,12 @@ def open_folder(kwargs):
     expanded = hou.text.expandString(parms[0].unexpandedString())
     if not expanded:
         return
-    target = expanded if os.path.isfile(expanded) else os.path.dirname(expanded) + '/'
+    if os.path.isdir(expanded):
+        target = expanded.rstrip('/\\') + '/'
+    elif os.path.isfile(expanded):
+        target = expanded
+    else:
+        target = os.path.dirname(expanded) + '/'
     hou.ui.showInFileBrowser(target)
 
 

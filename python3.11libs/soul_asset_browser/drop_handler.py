@@ -230,8 +230,8 @@ class DropInterceptor(QObject):
                 panel_rect = QRect(
                     self._panel_widget.mapToGlobal(QPoint(0, 0)),
                     self._panel_widget.size())
-                drop_global = self._event_global_pos(event, obj)
-                if drop_global is not None and panel_rect.contains(drop_global):
+                drop_global = QCursor.pos()
+                if panel_rect.contains(drop_global):
                     if t == _EVT_DROP:
                         event.acceptProposedAction()
                         self.end()

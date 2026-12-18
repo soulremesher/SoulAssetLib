@@ -772,16 +772,19 @@ def remove_variable_from_libraries(name: str) -> bool:
     if hou is not None:
         try:
             panel = getattr(getattr(hou, 'session', None), 'soul_asset_browser_panel', None)
-            if panel is not None and hasattr(panel, '_user_libs') and isinstance(panel._user_libs, list):
-                for entry in panel._user_libs:
+            content = getattr(panel, '_content', panel) if panel is not None else None
+            if content is not None and hasattr(content, '_user_libs') and isinstance(content._user_libs, list):
+                panel_modified = False
+                for entry in content._user_libs:
                     if entry.get('variable') == clean_name:
                         entry['variable'] = ''
                         entry['use_relative_paths'] = False
+                        panel_modified = True
                         modified = True
-                if modified and hasattr(panel, '_save_user_libs_config'):
-                    panel._save_user_libs_config()
-                if modified and hasattr(panel, '_refresh_lib_table'):
-                    panel._refresh_lib_table()
+                if panel_modified and hasattr(content, '_save_user_libs_config'):
+                    content._save_user_libs_config()
+                if panel_modified and hasattr(content, '_refresh_lib_table'):
+                    content._refresh_lib_table()
         except Exception:
             pass
 

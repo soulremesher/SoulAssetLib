@@ -55,9 +55,24 @@ def publish(source, folder):
     """Publish a self-contained sibling FBX next to the source .blend file."""
     source, folder = Path(source).resolve(), Path(folder).resolve()
     root = sibling_cache(source)
+    root.mkdir(parents=True, exist_ok=True)
     ownership = root / 'published.json'
     lock = root / 'publish.lock'
-    descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    try:
+        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError as exc:
+        try:
+            age = time.time() - lock.stat().st_mtime
+        except OSError:
+            age = 0.0
+        if age > 300.0:
+            try:
+                lock.unlink(missing_ok=True)
+                descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except OSError:
+                raise RuntimeError(f'Another Blender publish is already running for {source.name} (lock: {lock})') from exc
+        else:
+            raise RuntimeError(f'Another Blender publish is already running for {source.name} (lock: {lock})') from exc
     try:
         previous = json.loads(ownership.read_text()) if ownership.exists() else {}
         target = source.with_suffix('.fbx')
@@ -110,8 +125,8 @@ def convert(source, executable, cache=None, force=False, cancel=lambda: False, p
         raise ValueError('Choose an existing .blend file.')
     if not executable.is_file():
         raise ValueError('Choose the Blender executable in Blender Conversion settings.')
-    # Keep the public USD and all of its dependencies beside the original asset.
-    cache = sibling_cache(source)
+    # Keep the public FBX and all of its dependencies beside the original asset unless caller supplied a cache.
+    cache = Path(cache).resolve() if cache is not None else sibling_cache(source)
     try:
         cache.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -177,7 +192,7 @@ def convert(source, executable, cache=None, force=False, cancel=lambda: False, p
 
 def cached(source, executable, cache):
     try:
-        root = sibling_cache(source)
+        root = Path(cache).resolve() if cache is not None else sibling_cache(source)
         pointer = root / (key(source, executable) + '.json')
         folder = Path(json.loads(pointer.read_text())['folder']).resolve()
         if folder.parent != root or (folder / 'INCOMPLETE.txt').exists():

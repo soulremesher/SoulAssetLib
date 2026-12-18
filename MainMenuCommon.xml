@@ -105,9 +105,17 @@ except Exception as exc:
         <scriptCode><![CDATA[
 import hou
 try:
+    import os
     import webbrowser
     from pathlib import Path
-    webbrowser.open((Path(hou.getenv('SOULASSETLIB')) / 'README.md').as_uri())
+    root = hou.getenv('SOULASSETLIB') or os.environ.get('SOULASSETLIB') or ''
+    doc = Path(root) / 'README.md' if root else None
+    if doc is None or not doc.is_file():
+        found = hou.findFile('README.md')
+        doc = Path(found) if found else None
+    if doc is None or not doc.is_file():
+        raise FileNotFoundError('Could not locate SoulAssetLib README.md')
+    webbrowser.open(doc.as_uri())
 except Exception as e:
     hou.ui.displayMessage(f'SoulAssetLib — Documentation: {e}', severity=hou.severityType.Error)
         ]]></scriptCode>
@@ -117,9 +125,13 @@ except Exception as e:
         <scriptCode><![CDATA[
 import hou
 try:
-    hou.ui.displayMessage('SoulAssetLib 1.0.0\n\nSoulAssetLib custom asset workflow tools.\nAdds named material parameter presets, persistent asset IDs, exact material-network snapshots, revision restore, live indexing, Blender-to-USD conversion and Relink / Collect tools.\nLibrary variables, saved material networks and Poly Haven integration.\n\nUpdates to this build are applied manually.', title='SoulAssetLib')
+    try:
+        from soul_asset_browser._version import __version__ as _ver
+    except Exception:
+        _ver = '1.0.0'
+    hou.ui.displayMessage(f'SoulAssetLib {_ver}\n\nSoulAssetLib custom asset workflow tools.\nAdds named material parameter presets, persistent asset IDs, exact material-network snapshots, revision restore, live indexing, Blender-to-USD conversion and Relink / Collect tools.\nLibrary variables, saved material networks and Poly Haven integration.\n\nUpdates to this build are applied manually.', title='SoulAssetLib')
 except Exception as e:
-    hou.ui.displayMessage(f'SoulAssetLib — Check for Updates: {e}', severity=hou.severityType.Error)
+    hou.ui.displayMessage(f'SoulAssetLib — About: {e}', severity=hou.severityType.Error)
         ]]></scriptCode>
       </scriptItem>
 </subMenu>

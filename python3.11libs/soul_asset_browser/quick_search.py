@@ -23,6 +23,7 @@ TYPE_PREFIXES = {
     'n': frozenset(('node_tree',)),
     'a': frozenset(('audio',)),
     'c': frozenset(('opencl',)),
+    'p': None,  # presets filter
     'f': None,  # favorites filter
 }
 
@@ -157,6 +158,11 @@ class _IndexedEntry:
     tags: Tuple[str, ...]
     tags_set: frozenset
     tags_blob: str
+    presets: Tuple[str, ...]
+    presets_lower: Tuple[str, ...]
+    presets_words: Tuple[str, ...]
+    presets_set: frozenset
+    presets_blob: str
     folder: str
     lib_name: str
     fav_key: Tuple[str, str, str]
@@ -170,21 +176,35 @@ class SearchIndex:
         self,
         entries: Iterable,
         tag_lookup: Optional[Dict[str, Iterable[str]]] = None,
+        preset_lookup: Optional[Dict[int, Tuple[str, ...]]] = None,
     ):
+        from . import preset_index
+
+        entry_list = [e for e in (entries or ()) if (getattr(e, 'asset_type', '') or '').casefold() != 'folder']
+        if preset_lookup is None:
+            preset_lookup = preset_index.build_preset_lookup(entry_list)
+
         items: List[_IndexedEntry] = []
-        for entry in entries or ():
+        for entry in entry_list:
             atype = (getattr(entry, 'asset_type', '') or '').casefold()
-            if atype == 'folder':
-                continue
             name = (getattr(entry, 'name', '') or '').casefold()
             name_words = tuple(w for w in _TOKEN_SPLIT_RE.split(name) if w)
             tags = _entry_tags(entry, tag_lookup)
             tags_blob = '\x00'.join(tags)
+            presets = tuple(preset_lookup.get(id(entry), ()))
+            presets_lower = tuple(p.casefold() for p in presets if p)
+            pwords: List[str] = []
+            for pl in presets_lower:
+                for w in _TOKEN_SPLIT_RE.split(pl):
+                    if w:
+                        pwords.append(w)
+            presets_words = tuple(pwords)
+            presets_blob = '\x00'.join(presets_lower)
             folder = (getattr(entry, 'folder_path', '') or '').replace('\\', '/').casefold()
             lib_obj = getattr(entry, 'library', None)
             lib_name = (getattr(lib_obj, 'name', '') or '').casefold()
             fav_key = favorite_entry_key(entry)
-            haystack = f'{name}\x00{tags_blob}\x00{folder}\x00{lib_name}\x00{atype}'
+            haystack = f'{name}\x00{presets_blob}\x00{tags_blob}\x00{folder}\x00{lib_name}\x00{atype}'
             items.append(_IndexedEntry(
                 entry=entry,
                 asset_type=atype,
@@ -193,6 +213,11 @@ class SearchIndex:
                 tags=tags,
                 tags_set=frozenset(tags),
                 tags_blob=tags_blob,
+                presets=presets,
+                presets_lower=presets_lower,
+                presets_words=presets_words,
+                presets_set=frozenset(presets_lower),
+                presets_blob=presets_blob,
                 folder=folder,
                 lib_name=lib_name,
                 fav_key=fav_key,
@@ -202,9 +227,16 @@ class SearchIndex:
         self.items: Tuple[_IndexedEntry, ...] = tuple(items)
         self._subtitles: Dict[int, str] = {}
         by_fav_key: Dict[Tuple[str, str, str], List[_IndexedEntry]] = {}
+        by_type: Dict[str, List[_IndexedEntry]] = {}
+        with_presets: List[_IndexedEntry] = []
         for item in self.items:
             by_fav_key.setdefault(item.fav_key, []).append(item)
+            by_type.setdefault(item.asset_type, []).append(item)
+            if item.presets_lower:
+                with_presets.append(item)
         self._by_fav_key = by_fav_key
+        self._by_type: Dict[str, Tuple[_IndexedEntry, ...]] = {k: tuple(v) for k, v in by_type.items()}
+        self._with_presets: Tuple[_IndexedEntry, ...] = tuple(with_presets)
         self._last_query_state: Optional[Tuple[Optional[str], Tuple[str, ...], Tuple[_IndexedEntry, ...]]] = None
 
     def __len__(self) -> int:
@@ -218,10 +250,24 @@ class SearchIndex:
             self._subtitles[eid] = cached
         return cached
 
+    def _bucket_for_prefix(self, prefix: Optional[str], allowed_types) -> Tuple[_IndexedEntry, ...]:
+        if prefix == 'p':
+            return self._with_presets
+        if allowed_types is not None:
+            if len(allowed_types) == 1:
+                only = next(iter(allowed_types))
+                return self._by_type.get(only, ())
+            merged: List[_IndexedEntry] = []
+            for t in allowed_types:
+                merged.extend(self._by_type.get(t, ()))
+            return tuple(merged)
+        return self.items
+
     def _empty_query_search(
         self,
         *,
         fav_only: bool,
+        presets_only: bool,
         allowed_types,
         favs,
         recent_list: Sequence[Tuple[str, str, str]],
@@ -234,6 +280,8 @@ class SearchIndex:
         def _accepts(item: _IndexedEntry) -> bool:
             if fav_only:
                 return item.fav_key in favs
+            if presets_only:
+                return bool(item.presets_lower)
             if allowed_types is not None and item.asset_type not in allowed_types:
                 return False
             return True
@@ -255,7 +303,8 @@ class SearchIndex:
 
         if not fav_only:
             extra_needed = limit
-            for item in self.items:
+            source_items = self._with_presets if presets_only else self._bucket_for_prefix(None, allowed_types)
+            for item in source_items:
                 iid = id(item)
                 if iid in seen_ids or not _accepts(item):
                     continue
@@ -301,11 +350,13 @@ class SearchIndex:
         recent_map = {k: idx for idx, k in enumerate(recent_list)} if recent_list else {}
         allowed_types = TYPE_PREFIXES.get(prefix) if prefix else None
         fav_only = prefix == 'f'
+        presets_only = prefix == 'p'
 
         if not tokens:
             self._last_query_state = None
             return self._empty_query_search(
                 fav_only=fav_only,
+                presets_only=presets_only,
                 allowed_types=allowed_types,
                 favs=favs,
                 recent_list=recent_list,
@@ -313,7 +364,7 @@ class SearchIndex:
                 limit=limit,
             )
 
-        candidates: Tuple[_IndexedEntry, ...] = self.items
+        candidates: Tuple[_IndexedEntry, ...] = self._bucket_for_prefix(prefix, allowed_types)
         last_state = self._last_query_state
         if last_state is not None:
             prev_prefix, prev_tokens, prev_items = last_state
@@ -332,6 +383,9 @@ class SearchIndex:
             if fav_only:
                 if item.fav_key not in favs:
                     continue
+            elif presets_only:
+                if not item.presets_lower:
+                    continue
             elif allowed_types is not None and item.asset_type not in allowed_types:
                 continue
 
@@ -347,35 +401,58 @@ class SearchIndex:
             total = 0.0
             name = item.name
             name_words = item.name_words
+            presets_set = item.presets_set
+            presets_lower = item.presets_lower
+            presets_words = item.presets_words
+            presets_blob = item.presets_blob
             tags_set = item.tags_set
             tags_blob = item.tags_blob
             folder = item.folder
             lib_name = item.lib_name
             atype = item.asset_type
             for tok in tokens:
-                if name == tok:
-                    best = 120.0
-                elif name.startswith(tok):
-                    best = 90.0
-                elif tok in name:
-                    best = 50.0
-                    for w in name_words:
-                        if w.startswith(tok):
-                            best = 70.0
-                            break
-                elif tok in tags_set:
-                    best = 55.0
-                elif tok in tags_blob:
-                    best = 35.0
-                elif tok in folder:
-                    best = 20.0
-                elif tok in lib_name:
-                    best = 15.0
-                elif tok in atype:
-                    best = 12.0
-                else:
-                    matched = False
-                    break
+                best = 0.0
+                if presets_only and presets_blob:
+                    if tok in presets_set:
+                        best = 120.0
+                    elif any(p.startswith(tok) for p in presets_lower):
+                        best = 90.0
+                    elif any(w.startswith(tok) for w in presets_words):
+                        best = 75.0
+                    elif tok in presets_blob:
+                        best = 60.0
+                if best == 0.0:
+                    if name == tok:
+                        best = 120.0
+                    elif name.startswith(tok):
+                        best = 90.0
+                    elif tok in name:
+                        best = 50.0
+                        for w in name_words:
+                            if w.startswith(tok):
+                                best = 70.0
+                                break
+                    elif tok in presets_set:
+                        best = 95.0
+                    elif presets_lower and any(p.startswith(tok) for p in presets_lower):
+                        best = 75.0
+                    elif presets_words and any(w.startswith(tok) for w in presets_words):
+                        best = 65.0
+                    elif presets_blob and tok in presets_blob:
+                        best = 55.0
+                    elif tok in tags_set:
+                        best = 55.0
+                    elif tok in tags_blob:
+                        best = 35.0
+                    elif tok in folder:
+                        best = 20.0
+                    elif tok in lib_name:
+                        best = 15.0
+                    elif tok in atype:
+                        best = 12.0
+                    else:
+                        matched = False
+                        break
                 total += best
             if not matched:
                 continue
@@ -406,9 +483,13 @@ class SearchIndex:
 def get_search_index(
     entries: Sequence,
     tag_lookup: Optional[Dict[str, Iterable[str]]] = None,
+    *,
+    tag_revision: int = 0,
 ) -> SearchIndex:
-    """Return a cached SearchIndex when *entries* and *tag_lookup* are unchanged."""
+    """Return a cached SearchIndex when *entries*, *tag_lookup*, and presets are unchanged."""
     global _INDEX_CACHE_SIG, _INDEX_CACHE_OBJ
+    from . import preset_index
+
     n = len(entries) if entries is not None else 0
     sig = (
         id(entries),
@@ -417,6 +498,8 @@ def get_search_index(
         id(entries[-1]) if n else 0,
         id(tag_lookup),
         len(tag_lookup) if tag_lookup else 0,
+        tag_revision,
+        preset_index.preset_index_revision(),
     )
     if _INDEX_CACHE_OBJ is not None and _INDEX_CACHE_SIG == sig:
         return _INDEX_CACHE_OBJ
@@ -623,35 +706,37 @@ def variants_for_entry(
         'folder', 'palette', 'hdri', 'texture', 'pbr', 'font', 'vector', 'ies', 'audio'
     ):
         try:
-            from soul_pipeline import material_presets
+            from . import preset_index
 
-            try:
-                from .asset_loader import preset_key_path
-                key_path = preset_key_path(entry)
-            except Exception:
-                fp = md.get('file', '')
-                key_path = os.path.normpath(fp) if fp else ''
-            if key_path:
-                if preset_cache is not None and key_path in preset_cache:
+            if preset_cache is not None:
+                try:
+                    from .asset_loader import preset_key_path
+                    key_path = preset_key_path(entry)
+                except Exception:
+                    fp = md.get('file', '')
+                    key_path = os.path.normpath(fp) if fp else ''
+                if key_path and key_path in preset_cache:
                     presets = preset_cache[key_path]
                 else:
-                    presets = material_presets.list_asset_presets(key_path)
-                    if preset_cache is not None:
+                    presets = preset_index.presets_for_entry(entry)
+                    if key_path:
                         preset_cache[key_path] = presets
-                for p in presets or ():
-                    if not isinstance(p, dict):
-                        continue
-                    pname = str(p.get('name') or '')
-                    if not pname:
-                        continue
-                    clone = _clone_entry_with_metadata(entry, {'selected_preset': pname})
-                    options.append(VariantOption(
-                        label=pname,
-                        subtitle='Preset',
-                        entry=clone,
-                        preview_path=base_preview,
-                        kind='preset',
-                    ))
+            else:
+                presets = preset_index.presets_for_entry(entry)
+            for p in presets or ():
+                if not isinstance(p, dict):
+                    continue
+                pname = str(p.get('name') or '')
+                if not pname:
+                    continue
+                clone = _clone_entry_with_metadata(entry, {'selected_preset': pname})
+                options.append(VariantOption(
+                    label=pname,
+                    subtitle='Preset',
+                    entry=clone,
+                    preview_path=base_preview,
+                    kind='preset',
+                ))
         except Exception:
             pass
 
@@ -664,8 +749,11 @@ def expand_results_with_variants(
     *,
     include_presets: bool = True,
     preset_cache: Optional[dict] = None,
+    query: str = '',
 ) -> List[SearchResultRow]:
     """Expand matched entries with their selectable child variants right underneath."""
+    prefix, tokens = parse_query(query)
+    presets_only = prefix == 'p'
     rows: List[SearchResultRow] = []
     for entry in matches or ():
         rows.append(SearchResultRow(
@@ -676,11 +764,23 @@ def expand_results_with_variants(
             is_variant=False,
             parent_entry=None,
         ))
-        for var_opt in variants_for_entry(
+        opts = variants_for_entry(
             entry,
             include_presets=include_presets,
             preset_cache=preset_cache,
-        ):
+        )
+        if opts and (presets_only or tokens):
+            def _opt_rank(opt: VariantOption) -> Tuple[int, int]:
+                if opt.kind != 'preset':
+                    return (2 if presets_only else 1, 0)
+                lbl = opt.label.casefold()
+                if tokens and any(t in lbl for t in tokens):
+                    return (0, 0)
+                if presets_only:
+                    return (0, 1)
+                return (1, 1)
+            opts = sorted(opts, key=_opt_rank)
+        for var_opt in opts:
             rows.append(SearchResultRow(
                 entry=var_opt.entry,
                 title=var_opt.label,
@@ -769,10 +869,18 @@ def collect_available_entries():
             _extract_panel_tags(panel_content),
         )
 
-    # Panel hasn't been opened yet — read disk scan caches cleanly and memoize
-    # by file mtimes so subsequent Alt+S opens are instantaneous.
+    # Panel hasn't been opened yet or scan is still running — read disk scan
+    # caches fast (no _dir_fingerprint walk) and memoize by file mtimes.
     pkg_root = _package_root()
-    scan_dir = os.path.join(os.environ.get('SOUL_ASSET_BROWSER', '') or pkg_root, 'cache', 'scan')
+    env_base = ''
+    try:
+        import hou
+        env_base = hou.getenv('SOUL_ASSET_BROWSER') or ''
+    except Exception:
+        env_base = ''
+    if not env_base:
+        env_base = os.environ.get('SOUL_ASSET_BROWSER', '')
+    scan_dir = os.path.join(env_base or pkg_root, 'cache', 'scan')
     sig = _cold_cache_signature(pkg_root, scan_dir)
     if _COLD_CACHE_DATA is not None and _COLD_CACHE_SIG == sig:
         entries, favs, tag_lookup = _COLD_CACHE_DATA
@@ -780,11 +888,12 @@ def collect_available_entries():
 
     from . import library_paths, machine_config
     from .libraries.generic import GenericLibraryProvider
-    from .scan_cache import load_scan_cache
+    from .scan_cache import load_scan_cache_fast
     from .tag_index import TagStore
 
-    machine_config.apply_env(machine_config.load())
-    disabled = set(machine_config.disabled_names())
+    mcfg = machine_config.load()
+    machine_config.apply_env(mcfg)
+    disabled = set(machine_config.disabled_names(mcfg))
     cfg = _load_config_dict()
     prefer_16bit = bool(cfg.get('prefer_16bit_textures', False))
     numbered_default = cfg.get('numbered_files_default', 'auto')
@@ -794,11 +903,12 @@ def collect_available_entries():
         lib_name = lib.get('name', '')
         if lib_name in disabled:
             continue
-        lib_path = library_paths.root(lib)
+        lib_path = library_paths.root(lib, mcfg)
         if not lib_path:
             continue
         if not lib_name:
             lib_name = os.path.basename(lib_path)
+        skip = machine_config.skipped_dirs(lib_name, mcfg)
         provider = GenericLibraryProvider(
             lib_name,
             lib_path,
@@ -808,8 +918,10 @@ def collect_available_entries():
             prefer_16bit=prefer_16bit,
             numbered_files=lib.get('numbered_files') or {},
             default_numbered_mode=numbered_default,
+            skip_dirs=skip,
         )
-        cached = load_scan_cache(provider, scan_dir)
+        provider.synced_cache_mode = bool(lib.get('synced_cache_mode', False))
+        cached = load_scan_cache_fast(provider, scan_dir)
         if cached:
             entries.extend(cached)
 
@@ -1079,6 +1191,8 @@ def show_quick_search() -> None:
     _ESC = Qt.Key.Key_Escape if pyside6 else Qt.Key_Escape
     _UP = Qt.Key.Key_Up if pyside6 else Qt.Key_Up
     _DOWN = Qt.Key.Key_Down if pyside6 else Qt.Key_Down
+    _TAB = Qt.Key.Key_Tab if pyside6 else Qt.Key_Tab
+    _BACKTAB = Qt.Key.Key_Backtab if pyside6 else Qt.Key_Backtab
     _PGUP = Qt.Key.Key_PageUp if pyside6 else Qt.Key_PageUp
     _PGDOWN = Qt.Key.Key_PageDown if pyside6 else Qt.Key_PageDown
     _CTRL = Qt.KeyboardModifier.ControlModifier if pyside6 else Qt.ControlModifier
@@ -1194,7 +1308,7 @@ def show_quick_search() -> None:
             self._input = QLineEdit(self)
             self._input.setObjectName('QuickSearchInput')
             self._input.setPlaceholderText(
-                'Search assets…  (m: mat  g: geo  h: hdri  t: tex  c: ocl  f: fav)'
+                'Search assets & presets…  (m: mat  g: geo  h: hdri  t: tex  c: ocl  p: preset  f: fav)'
             )
             self._input.installEventFilter(self)
             self._input.textChanged.connect(self._on_text_changed)
@@ -1246,7 +1360,7 @@ def show_quick_search() -> None:
                 self._pending_query = None
                 self._populate(q)
 
-        def _submit_icon_job(self, gen: int, row_idx: int, pp: str) -> None:
+        def _submit_icon_job(self, gen: int, row_indices: List[int], pp: str) -> None:
             q = self._icon_queue
 
             def _job():
@@ -1255,7 +1369,7 @@ def show_quick_search() -> None:
                     img = _decode_scaled_qimage(pp, cache_root, _ICON_DECODE_PX, _KEEP_AR, QImageReader)
                 except Exception:
                     img = None
-                q.put((gen, row_idx, pp, img))
+                q.put((gen, row_indices, pp, img))
 
             self._inflight_icons += 1
             _get_icon_executor().submit(_job)
@@ -1280,13 +1394,31 @@ def show_quick_search() -> None:
                 search_index,
                 include_presets=True,
                 preset_cache=self._preset_cache,
+                query=query,
             )
             if not search_index:
                 self._count_lbl.setText('No cached assets')
             else:
-                self._count_lbl.setText(f'{len(matches)} shown')
+                self._count_lbl.setText(f'{len(matches)} of {len(search_index)}')
 
-            pending: List[Tuple[int, str]] = []
+            prefix, tokens = parse_query(query)
+            selected_row = 0
+            if rows and (prefix == 'p' or tokens):
+                first_row = rows[0]
+                parent_name = (first_row.title or '').casefold()
+                parent_matches = bool(tokens) and all(t in parent_name for t in tokens)
+                if prefix == 'p' or (tokens and not parent_matches):
+                    for r_idx in range(1, len(rows)):
+                        r = rows[r_idx]
+                        if not r.is_variant:
+                            break
+                        if r.subtitle == 'Preset' and (
+                            not tokens or any(t in (r.title or '').casefold() for t in tokens)
+                        ):
+                            selected_row = r_idx
+                            break
+
+            pending_by_path: Dict[str, List[int]] = {}
             self._list.setUpdatesEnabled(False)
             try:
                 self._list.clear()
@@ -1297,7 +1429,7 @@ def show_quick_search() -> None:
                     if icon is None:
                         icon = _EMPTY_ICON
                         if pp and not _is_missing_icon_cached(pp):
-                            pending.append((row_idx, pp))
+                            pending_by_path.setdefault(pp, []).append(row_idx)
                     item = QListWidgetItem(
                         icon,
                         f'{row.title}\n{row.subtitle}',
@@ -1312,14 +1444,15 @@ def show_quick_search() -> None:
                     self._list.addItem(item)
 
                 if self._list.count() > 0:
-                    self._list.setCurrentRow(0)
-                    self._list.scrollToTop()
+                    self._list.setCurrentRow(selected_row)
+                    if selected_row == 0:
+                        self._list.scrollToTop()
             finally:
                 self._list.setUpdatesEnabled(True)
 
-            if pending:
-                for row_idx, pp in pending:
-                    self._submit_icon_job(gen, row_idx, pp)
+            if pending_by_path:
+                for pp, row_indices in pending_by_path.items():
+                    self._submit_icon_job(gen, row_indices, pp)
                 if not self._icon_drain_timer.isActive():
                     self._icon_drain_timer.start()
             elif self._icon_drain_timer.isActive():
@@ -1332,7 +1465,7 @@ def show_quick_search() -> None:
             applied = 0
             while applied < 12:
                 try:
-                    gen, row_idx, pp, img = self._icon_queue.get_nowait()
+                    gen, row_indices, pp, img = self._icon_queue.get_nowait()
                 except queue.Empty:
                     break
                 if gen != self._populate_gen:
@@ -1349,9 +1482,10 @@ def show_quick_search() -> None:
                         continue
                     icon = QIcon(pm)
                     _put_icon_cache(pp, icon)
-                item = self._list.item(row_idx)
-                if item is not None:
-                    item.setIcon(icon)
+                for row_idx in row_indices:
+                    item = self._list.item(row_idx)
+                    if item is not None:
+                        item.setIcon(icon)
                 applied += 1
             if self._inflight_icons <= 0 and self._icon_queue.empty():
                 self._icon_drain_timer.stop()
@@ -1427,7 +1561,7 @@ def show_quick_search() -> None:
         def eventFilter(self, obj, ev):
             if obj is self._input:
                 etype = ev.type()
-                if etype == _SC_OVR and ev.key() in (_RET, _ENT, _ESC, _UP, _DOWN, _PGUP, _PGDOWN):
+                if etype == _SC_OVR and ev.key() in (_RET, _ENT, _ESC, _UP, _DOWN, _PGUP, _PGDOWN, _TAB, _BACKTAB):
                     ev.accept()
                     return True
                 if etype == _KEY_PRESS:
@@ -1435,10 +1569,10 @@ def show_quick_search() -> None:
                     if key == _ESC:
                         self.close()
                         return True
-                    if key == _UP:
+                    if key in (_UP, _BACKTAB):
                         self._move_selection(-1)
                         return True
-                    if key == _DOWN:
+                    if key in (_DOWN, _TAB):
                         self._move_selection(1)
                         return True
                     if key == _PGUP:
@@ -1474,3 +1608,11 @@ def show_quick_search() -> None:
     dlg.raise_()
     dlg.activateWindow()
     dlg._input.setFocus()
+    if panel_content is None:
+        def _maybe_warm_docked_panel():
+            try:
+                from .pane_toggle import ensure_docked_panel_started
+                ensure_docked_panel_started()
+            except Exception:
+                pass
+        QTimer.singleShot(50, _maybe_warm_docked_panel)

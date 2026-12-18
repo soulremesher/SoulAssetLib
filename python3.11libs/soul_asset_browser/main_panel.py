@@ -107,6 +107,7 @@ _PREFERENCE_BINDINGS = (
     ('_startup_collection_path', 'startup_collection_path', []),
     ('_uv_mode', 'uv_mode', 'uv'),
     ('_simple_import', 'simple_import', False),
+    ('_sop_geo_import_mode', 'sop_geo_import_mode', 'ask'),
     ('_default_renderer', 'default_renderer', 'Karma'),
     ('_auto_thumbnails', 'auto_generate_thumbnails', True),
     ('_usd_import_mode', 'usd_import_mode', 'auto'),
@@ -2163,7 +2164,7 @@ class AssetBrowserPanel(QWidget):
             self.layout().removeWidget(self._content)
             self._content.setParent(None)
             self._content.deleteLater()
-        self._content = _BrowserContent(self)
+        self._content = _self_mod._BrowserContent(self)
         self.layout().addWidget(self._content)
         # The fresh splitter is laid out at a transient near-zero size during the
         # swap, compressing the side panes (growth then goes only to the grid's
@@ -2651,6 +2652,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         keys = [asset_key(e) for e in targets]
         self._tag_store.edit(keys, tags, remove=remove)
         self._tags_refresh()
+        with contextlib.suppress(Exception):
+            from . import quick_search
+            quick_search.clear_search_caches()
         if self._preview._current_entry is not None:
             self._preview._refresh_tag_pills(self._preview._current_entry)
 
@@ -2949,7 +2953,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
                 pass
             self._sbsar_editor = None
         self._view_revision = getattr(self, '_view_revision', 0) + 1
-        self._grid.cancel_thumbnail_updates()
+        self._grid.cancel_thumbnail_updates(shutdown=True)
         self._scan_publish_timer.stop()
         self._pending_scan_publication = None
         self._cancel_session_display()
@@ -2972,52 +2976,67 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             w.wait()
         self._orphaned_workers = []
         if self._scan_worker is not None:
-            self._scan_worker.finished.disconnect()
-            _safe_disconnect(self._scan_worker.progress)   # a queued progress emit would land on a torn-down widget
-            _safe_disconnect(self._scan_worker.sub_progress)
-            self._scan_worker.cancel()
-            self._scan_worker.wait()
+            w = self._scan_worker
             self._scan_worker = None
+            with contextlib.suppress(Exception):
+                _safe_disconnect(w.finished)
+                _safe_disconnect(w.progress)   # a queued progress emit would land on a torn-down widget
+                _safe_disconnect(w.sub_progress)
+                w.cancel()
+                w.wait()
         if self._cache_worker is not None:
-            _safe_disconnect(self._cache_worker.progress)   # a queued progress emit would land on a torn-down widget
-            _safe_disconnect(self._cache_worker.finished)
-            self._cache_worker.cancel()
-            self._cache_worker.wait()
+            w = self._cache_worker
             self._cache_worker = None
+            with contextlib.suppress(Exception):
+                _safe_disconnect(w.progress)   # a queued progress emit would land on a torn-down widget
+                _safe_disconnect(w.finished)
+                w.cancel()
+                w.wait()
         if self._auto_cache_worker is not None:
-            _safe_disconnect(self._auto_cache_worker.progress)
-            _safe_disconnect(self._auto_cache_worker.finished)
-            self._auto_cache_worker.cancel()
-            self._auto_cache_worker.wait()
+            w = self._auto_cache_worker
             self._auto_cache_worker = None
+            with contextlib.suppress(Exception):
+                _safe_disconnect(w.progress)
+                _safe_disconnect(w.finished)
+                w.cancel()
+                w.wait()
         if self._geo_thumb_worker is not None:
-            self._geo_thumb_worker.finished.disconnect()
-            _safe_disconnect(self._geo_thumb_worker.progress)
-            self._geo_thumb_worker.cancel()
-            self._geo_thumb_worker.wait()
-        self._geo_thumb_worker = None
+            w = self._geo_thumb_worker
+            self._geo_thumb_worker = None
+            with contextlib.suppress(Exception):
+                _safe_disconnect(w.finished)
+                _safe_disconnect(w.progress)
+                w.cancel()
+                w.wait()
         self._geo_thumb_source_to_entry = {}
         self._pending_thumb_after_geo = None
         if self._geo_thumb_progress is not None:
-            self._geo_thumb_progress.close()
+            with contextlib.suppress(Exception):
+                self._geo_thumb_progress.close()
             self._geo_thumb_progress = None
         if self._hdri_thumb_worker is not None:
-            self._hdri_thumb_worker.finished.disconnect()
-            self._hdri_thumb_worker.cancel()
-            self._hdri_thumb_worker.wait()
+            w = self._hdri_thumb_worker
             self._hdri_thumb_worker = None
+            with contextlib.suppress(Exception):
+                _safe_disconnect(w.finished)
+                w.cancel()
+                w.wait()
             self._hdri_thumb_source_to_entry = {}
         if self._hdri_thumb_progress is not None:
-            self._hdri_thumb_progress.close()
+            with contextlib.suppress(Exception):
+                self._hdri_thumb_progress.close()
             self._hdri_thumb_progress = None
         if self._texture_thumb_worker is not None:
-            self._texture_thumb_worker.finished.disconnect()
-            self._texture_thumb_worker.cancel()
-            self._texture_thumb_worker.wait()
+            w = self._texture_thumb_worker
             self._texture_thumb_worker = None
+            with contextlib.suppress(Exception):
+                _safe_disconnect(w.finished)
+                w.cancel()
+                w.wait()
             self._texture_thumb_source_to_entry = {}
         if self._texture_thumb_progress is not None:
-            self._texture_thumb_progress.close()
+            with contextlib.suppress(Exception):
+                self._texture_thumb_progress.close()
             self._texture_thumb_progress = None
 
     # ------------------------------------------------------------------
@@ -3150,7 +3169,7 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._register_theme_restyle('search_focus', self._search._refresh_theme)
         self._search_debounce = QTimer(self)
         self._search_debounce.setSingleShot(True)
-        self._search_debounce.setInterval(150)
+        self._search_debounce.setInterval(75)
         self._search_debounce.timeout.connect(self._apply_filter)
         self._search.search_changed.connect(
             lambda _text='': self._search_debounce.start())
@@ -9218,6 +9237,24 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._pref_simple_import = None
         self._pref_split_pieces = None
 
+        # ─── Geometry Import ─────────────────────────────────────────────────
+        geo_imp_sec = _section(layout, 'Geometry Import')
+        geo_imp_form = _form()
+        self._pref_sop_geo_import_mode = _FitComboBox()
+        self._pref_sop_geo_import_mode.addItem('Ask on Drop (Menu)', 'ask')
+        self._pref_sop_geo_import_mode.addItem('Simple (File / USD Import only)', 'simple')
+        self._pref_sop_geo_import_mode.addItem('Full (Transform, Attrib Delete, Material, OUT)', 'full')
+        _cur_sop_mode = getattr(self, '_sop_geo_import_mode', 'ask') or 'ask'
+        _sop_idx = self._pref_sop_geo_import_mode.findData(_cur_sop_mode)
+        self._pref_sop_geo_import_mode.setCurrentIndex(_sop_idx if _sop_idx >= 0 else 0)
+        self._pref_sop_geo_import_mode.setToolTip(
+            'Choose whether dropping geometry files into SOPs prompts a popup menu,\n'
+            'always creates only the single File / USD Import node, or builds the full chain.'
+        )
+        self._pref_sop_geo_import_mode.currentIndexChanged.connect(self._apply_import_settings)
+        geo_imp_form.addRow(_lbl('SOP Geo Import:', _LW_TAB), self._pref_sop_geo_import_mode)
+        geo_imp_sec.addWidget(_form_col(geo_imp_form))
+
         # ─── Poly Haven ──────────────────────────────────────────────────────
         from .polyhaven_paths import PREFERRED_MAP_CHOICES as _PH_MAPS
         ph_sec = _section(layout, 'Poly Haven')
@@ -11695,6 +11732,20 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
             self._refresh_lib_status_column()
             if self._grid.is_empty():
                 self._apply_filter()
+        # Keep Quick Search index fresh and pre-warm it lazily off the critical path.
+        try:
+            from . import quick_search as _qs
+            _qs.clear_search_caches()
+            def _warm_qs():
+                try:
+                    if getattr(self, '_all_entries', None):
+                        tag_lookup = _qs._extract_panel_tags(self)
+                        _qs.get_search_index(self._all_entries, tag_lookup=tag_lookup)
+                except Exception:
+                    pass
+            QTimer.singleShot(250, _warm_qs)
+        except Exception:
+            pass
         if _prof:
             profiling.emit_report(sum(t[1] for t in _lib_timings), _lib_timings,
                                   profiling.now_ms() - _t_post - paint_ms, paint_ms)
@@ -11932,6 +11983,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._use_absolute_paths = self._pref_use_absolute_paths.isChecked()
         if hasattr(self, '_pref_simple_import') and self._pref_simple_import is not None:
             self._simple_import = self._pref_simple_import.isChecked()
+        if hasattr(self, '_pref_sop_geo_import_mode') and self._pref_sop_geo_import_mode is not None:
+            self._sop_geo_import_mode = self._pref_sop_geo_import_mode.currentData() or 'ask'
         if hasattr(self, '_pref_split_pieces') and self._pref_split_pieces is not None:
             self._split_pieces = self._pref_split_pieces.currentData() or 'sop'
         self._usd_import_mode = self._usd_mode_val.get(
@@ -12110,6 +12163,8 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         self._pref_use_absolute_paths.setChecked(False)
         if hasattr(self, '_pref_simple_import') and self._pref_simple_import is not None:
             self._pref_simple_import.setChecked(False)
+        if hasattr(self, '_pref_sop_geo_import_mode') and self._pref_sop_geo_import_mode is not None:
+            self._pref_sop_geo_import_mode.setCurrentIndex(0)
         if hasattr(self, '_pref_split_pieces') and self._pref_split_pieces is not None:
             self._pref_split_pieces.setCurrentIndex(1)
         if hasattr(self, '_pref_obj_networks_dir') and self._pref_obj_networks_dir is not None:
@@ -12589,8 +12644,9 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         _cache_root = self._cache_root()
         _sync_stamping = _ondemand_cache_allowed() or self._any_cloud_backed  # hoisted — per-entry getenv would cost thousands of calls per pass
         for e in base:
-            self._resolve_preview_for(e, _cache_root)
-            if _sync_stamping:
+            if not getattr(e, 'preview_resolved', False):
+                self._resolve_preview_for(e, _cache_root)
+            if _sync_stamping and not getattr(e, '_sync_stamped', False):
                 self._stamp_sync_state(e)
         self._release_session_preview_images(base)
         self._grid.set_assets(base, _empty_reason,
@@ -12617,12 +12673,36 @@ class _BrowserContent(LibraryWatchMixin, TaggingMixin, QWidget):
         if f.tags and f.tags.isdisjoint(tagset):
             return False
         if name_q or tag_queries:
-            sk = getattr(e, '_search_key', None)
-            if sk is None:
-                sk = f"{e.name}\0{e.folder_path or ''}\0{e.asset_type}\0{getattr(e, '_filter_format', '')}".lower()
-                e._search_key = sk
-            if name_q and name_q not in sk and not any(name_q in t for t in tagset):
-                return False
+            prefix = None
+            tokens = []
+            if name_q:
+                from .quick_search import TYPE_PREFIXES, parse_query
+                prefix, tokens = parse_query(name_q)
+                if prefix == 'f' and not getattr(e, '_is_favorite', False):
+                    return False
+                if prefix == 'p':
+                    from .preset_index import preset_names_for_entry
+                    if not preset_names_for_entry(e):
+                        return False
+                elif prefix:
+                    allowed = TYPE_PREFIXES.get(prefix)
+                    if allowed is not None and getattr(e, '_filter_type', e.asset_type).lower() not in allowed:
+                        return False
+            if tokens:
+                sk = getattr(e, '_search_key', None)
+                if sk is None:
+                    sk = f"{e.name}\0{e.folder_path or ''}\0{e.asset_type}\0{getattr(e, '_filter_format', '')}".lower()
+                    e._search_key = sk
+                preset_blob = None
+                for tok in tokens:
+                    if tok in sk or any(tok in t for t in tagset):
+                        continue
+                    if preset_blob is None:
+                        from .preset_index import preset_names_for_entry
+                        preset_blob = '\0'.join(p.casefold() for p in preset_names_for_entry(e))
+                    if preset_blob and tok in preset_blob:
+                        continue
+                    return False
             for tq in tag_queries:
                 if not any(tq in t for t in tagset):
                     return False

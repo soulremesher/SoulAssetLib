@@ -15,15 +15,18 @@ _CACHED_BROWSER_TAB = None
 _CACHED_DESKTOP_KEY = None
 
 _STARTUP_PANEL_RETRIES = 0
-_MAX_STARTUP_PANEL_RETRIES = 20
+_MAX_STARTUP_PANEL_RETRIES = 30
+_STARTUP_NO_TAB_CHECKS = 0
+_MAX_STARTUP_NO_TAB_CHECKS = 4
 
 
 def clear_toggle_cache() -> None:
     """Clear cached browser tab and previous-tab history (useful in tests/reloads)."""
-    global _CACHED_BROWSER_TAB, _CACHED_DESKTOP_KEY, _STARTUP_PANEL_RETRIES
+    global _CACHED_BROWSER_TAB, _CACHED_DESKTOP_KEY, _STARTUP_PANEL_RETRIES, _STARTUP_NO_TAB_CHECKS
     _CACHED_BROWSER_TAB = None
     _CACHED_DESKTOP_KEY = None
     _STARTUP_PANEL_RETRIES = 0
+    _STARTUP_NO_TAB_CHECKS = 0
     _PREV_TAB_BY_PANE.clear()
 
 
@@ -453,8 +456,14 @@ def ensure_docked_panel_started(desktop=None) -> bool:
     if hasattr(hou, 'isUIAvailable') and not hou.isUIAvailable():
         return False
 
-    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
-    if shell is not None and _is_qt_valid(shell):
+    def _panel_ready() -> bool:
+        s = getattr(hou.session, 'soul_asset_browser_panel', None)
+        if s is None or not _is_qt_valid(s):
+            return False
+        content = getattr(s, '_content', None)
+        return content is not None and _is_qt_valid(content)
+
+    if _panel_ready():
         return True
 
     tab = find_asset_browser_tab(desktop)
@@ -467,8 +476,7 @@ def ensure_docked_panel_started(desktop=None) -> bool:
             root_fn()
         except Exception:
             pass
-        shell = getattr(hou.session, 'soul_asset_browser_panel', None)
-        if shell is not None and _is_qt_valid(shell):
+        if _panel_ready():
             return True
 
     try:
@@ -485,8 +493,7 @@ def ensure_docked_panel_started(desktop=None) -> bool:
     except Exception:
         pass
 
-    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
-    if shell is None or not _is_qt_valid(shell):
+    if not _panel_ready():
         try:
             import time
             try:
@@ -497,16 +504,15 @@ def ensure_docked_panel_started(desktop=None) -> bool:
             if app is not None:
                 for _ in range(15):
                     app.processEvents()
-                    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
-                    if shell is not None and _is_qt_valid(shell):
+                    if _panel_ready():
                         break
                     time.sleep(0.01)
         except Exception:
             pass
 
-    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
+    ready = _panel_ready()
     if prev_tab is not None and not _safe_same_tab(prev_tab, tab):
-        if shell is not None and _is_qt_valid(shell):
+        if ready:
             _restore_tab_now(prev_tab)
         else:
             try:
@@ -518,8 +524,7 @@ def ensure_docked_panel_started(desktop=None) -> bool:
             except Exception:
                 _restore_tab_now(prev_tab)
 
-    shell = getattr(hou.session, 'soul_asset_browser_panel', None)
-    return bool(shell is not None and _is_qt_valid(shell))
+    return _panel_ready()
 
 
 def _expand_houdini_path(raw: str, hou) -> str:
@@ -701,7 +706,7 @@ def save_preset_from_opmenu(node=None) -> bool:
 
 def schedule_startup_panel_init() -> None:
     """Warm up a docked SoulAssetBrowser tab at startup, retrying until desktop is ready."""
-    global _STARTUP_PANEL_RETRIES
+    global _STARTUP_PANEL_RETRIES, _STARTUP_NO_TAB_CHECKS
     try:
         import hou
         if not hou.isUIAvailable():
@@ -722,17 +727,36 @@ def schedule_startup_panel_init() -> None:
     app = QApplication.instance()
     desktop = hou.ui.curDesktop() if hasattr(hou, 'ui') and hasattr(hou.ui, 'curDesktop') else None
     ready = False
+    win_visible = True
     if app is not None and desktop is not None:
         try:
             desktop.paneTabs()
             ready = True
         except Exception:
             ready = False
+        if ready:
+            try:
+                qt_mod = getattr(hou, 'qt', None)
+                main_win_fn = getattr(qt_mod, 'mainWindow', None) if qt_mod is not None else None
+                if callable(main_win_fn):
+                    main_win = main_win_fn()
+                    if main_win is not None and hasattr(main_win, 'isVisible'):
+                        win_visible = bool(main_win.isVisible())
+            except Exception:
+                win_visible = True
 
-    if ready:
-        _STARTUP_PANEL_RETRIES = 0
-        ensure_docked_panel_started(desktop)
-        return
+    if ready and win_visible:
+        if ensure_docked_panel_started(desktop):
+            _STARTUP_PANEL_RETRIES = 0
+            _STARTUP_NO_TAB_CHECKS = 0
+            return
+        if find_asset_browser_tab(desktop) is None:
+            _STARTUP_NO_TAB_CHECKS += 1
+            if _STARTUP_NO_TAB_CHECKS >= _MAX_STARTUP_NO_TAB_CHECKS:
+                _STARTUP_PANEL_RETRIES = 0
+                return
+        else:
+            _STARTUP_NO_TAB_CHECKS = 0
 
     if _STARTUP_PANEL_RETRIES >= _MAX_STARTUP_PANEL_RETRIES:
         return
