@@ -38,12 +38,19 @@
 - **Houdini-Adaptive UI Styling**: Follows SoulStory's `DESIGN.MD` v2.0 visual rules—a 4-tier surface ramp with subtle top-edge highlights, full-pill buttons/tabs/chips/nav rows, high-contrast inverted CTA pills (such as **Open in Browser** in Quick Search), generous rounded cards/popups, and WCAG AA contrast—while dynamically deriving every color and painter token from the active SideFX Houdini `QPalette` and Pluto highlight.
 
 ### Quick-Search Palette, Smart Tab Toggle & Custom Shortcuts
-- **Quick-Search Assets (`Alt+S`)**: FX-Console-style popup at the cursor that searches across asset names, tags, folders, and libraries (reading live panel entries or cached scans on startup).
-  - Supports type prefixes (`m:` material/PBR, `g:` model/plant, `h:` HDRI, `t:` texture/atlas, `n:` node tree, `a:` audio, `f:` favorites).
+- **Quick-Search Assets (`Alt+S`)**: FX-Console-style popup at the cursor that searches across asset names, saved presets, tags, folders, and libraries (works immediately even when SoulAssetLib starts hidden behind another tab by reading cached scans without blocking on a directory fingerprint walk, and warms up a docked panel in the background).
+  - Supports type and filter prefixes (`m:` material/PBR, `g:` model/plant, `h:` HDRI, `t:` texture/atlas, `n:` node tree, `a:` audio, `c:` OpenCL, `p:` presets, `f:` favorites).
+  - Direct preset-name search surfaces matching preset rows underneath their asset and auto-selects the top matching preset.
+  - Navigate with **`Up`/`Down`**, **`Tab`/`Shift+Tab`**, or **`PgUp`/`PgDown`**.
   - Press **`Enter`** (or click a result) to enter Houdini's interactive ready-to-place node cursor (`selectPosition`) and drop the asset directly where you click in the Network Editor (press **`Esc`** to cancel).
   - Press **`Ctrl+Enter`** (or click **Open in Browser**) to jump straight to the Asset Browser tab.
+- **Main Panel Search Bar**: Supports multi-word token search (order-independent), the same type/preset/favorite prefixes (`m:`, `g:`, `h:`, `t:`, `n:`, `c:`, `p:`, `f:`), preset-name matching, and `#tag` / `tag:` filtering with a snappy 75 ms debounce.
 - **Smart Tab Toggle (`Alt+A`)**: Flips between `SoulAssetLib` and whichever tab you had open previously in that pane (such as the Parameter Interface) without stealing keyboard focus—or opens/raises a floating window if the panel isn't docked.
 - **Global Shortcut Settings**: Both shortcuts are registered globally across Houdini panes via `QApplication` event filtering and can be rebound (click to record, `Backspace`/`Delete` to clear, **Reset** to restore defaults) under **Preferences → Shortcuts**, with inline conflict warnings against SoulShot (`Alt+Q`/`Alt+W`/`Alt+E`).
+
+### SOP Geo Import & Drag-and-Drop Path Replacement
+- **SOP Geo Import Menu (Simple vs Full)**: Dropping a geometry asset into a SOP network opens a cursor popup menu letting you choose between **Simple Import** (only the single `file`, `usdimport`, `alembic`, or `gltf` node—no `unpackusd`, `xform`, `attribdelete`, `material`, or `OUT` null) and **Full Import** (the complete transform, attrib-delete, material, and `OUT` chain). Configure the default (`Ask on Drop (Menu)`, `Simple`, or `Full`) under **Preferences → Geometry Import → SOP Geo Import**.
+- **In-Place File Path Replacement (`$VAR`)**: Dragging a geometry asset (`.fbx`, `.usd*`, `.obj`, `.bgeo*`, `.abc`, `.vdb`, `.gltf`/`.glb`, etc.) directly onto an existing `file`, `filecache`, `usdimport`, `alembic`, `gltf`, `fbxcharacterimport`, `reference`, `sublayer`, or matching `FileReference` node (or its Parameter Pane) replaces its file path in place with the `$VAR`-relativized path in a single undo group. Dropping an asset card onto a Houdini parameter `QLineEdit` also pastes its `$VAR`-relativized path.
 
 ### Native Snapshots, Presets & Card Updates
 - **Exact Native Houdini Snapshots**: Save and restore shader networks, wrangle setups, node presets, ramps (preserving full keys, colors, and interpolation), multiparms, expressions, animation, hidden parameters, spare templates, and unexpanded variables.
@@ -173,7 +180,8 @@ SoulAssetLib/
 ## Performance Architecture
 
 - **Zero-Churn Imports & Config Caching**: Normal panel launches skip redundant `importlib.reload` passes; machine settings parse once per file mtime/size signature.
-- **Lazy In-Process Thumbnail & Scan Caching**: Uses OpenImageIO in-process resizing (falling back to `hoiiotool` when needed), reuses walker directory listings during vendor detection, and avoids rewriting unchanged SQLite identity rows.
+- **Fast Search & Preset Indexing**: Uses a folder-level mtime-cached preset index (`preset_index.py`) invalidated automatically on save/rename/delete, type-bucketed `SearchIndex` lookups with lazy background pre-warming, non-fingerprinting fast cold scan cache loading (`load_scan_cache_fast`), and deduplicated async thumbnail decoding.
+- **Lazy In-Process Thumbnail & Scan Caching**: Uses OpenImageIO in-process resizing (falling back to `hoiiotool` when needed), hands thumbnail cache checks off the GUI thread to `ThumbnailCacheWorker`, reuses walker directory listings during vendor detection, and avoids rewriting unchanged SQLite identity rows.
 - **Vectorized Procedural Preview Meshes**: `sbsar_meshes.py` generates subdivided 3D meshes (`Cube` / `Rounded Cube` 49k tris, `Sphere` 22.5k tris, `Cylinder` / `Rounded Cylinder` 24k–32k tris) in ~12 ms total via NumPy, cached with `@lru_cache` and uploaded lazily per shape to OpenGL VBO/EBOs.
 - **UI & Shader Responsiveness**: Caches shared theme QSS strings, batches incremental filesystem watcher updates cleanly, and coalesces live `.sbsar` cooking with rapid slider drags.
 
