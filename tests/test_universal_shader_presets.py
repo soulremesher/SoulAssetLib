@@ -125,6 +125,10 @@ class TestUniversalShaderPresets(unittest.TestCase):
         self.assertIsNone(subnet.node("normal_map"))
         self.assertIsNotNone(subnet.parm("normal_height"))
         self.assertIsNotNone(subnet.parm("hextile_size"))
+        self.assertEqual(subnet.evalParm("rotation_primvar_name"), "tangentfield")
+        self.assertEqual(subnet.parmTuple("base_color").eval(), (1.0, 1.0, 1.0))
+        self.assertIsNotNone(subnet.node("ao_tex_switch"))
+        self.assertIn(subnet.node("ao_tex_switch").input(1).name(), ("ao", "ao_float"))
 
     def test_roundtrip_karma_hex_triplanar_preset(self):
         loaded = universal_shaders.load_universal_shader_preset("kma_hextiled_triplanar", self.matlib)
@@ -153,6 +157,10 @@ class TestUniversalShaderPresets(unittest.TestCase):
         self.assertIsNotNone(subnet.node("rest_normal"))
         self.assertIsNone(subnet.node("normal_map"))
         self.assertIsNotNone(subnet.parm("normal_height"))
+        self.assertEqual(subnet.evalParm("rotation_primvar_name"), "tangentfield")
+        self.assertEqual(subnet.parmTuple("base_color").eval(), (1.0, 1.0, 1.0))
+        self.assertIsNotNone(subnet.node("ao_tex_switch"))
+        self.assertIn(subnet.node("ao_tex_switch").input(1).name(), ("ao", "ao_float"))
 
     def test_roundtrip_mtlx_image_preset_and_mikkt_normal_branch(self):
         loaded = universal_shaders.load_universal_shader_preset("mtlximage", self.matlib)
@@ -194,6 +202,10 @@ class TestUniversalShaderPresets(unittest.TestCase):
         self.assertIsNotNone(mikkt_parm, "mtlxnormalmap must have karma_mikkt parm from MikkT preset")
         self.assertEqual(mikkt_parm.parmTemplate().type().name(), "Toggle")
         self.assertEqual(mikkt_parm.eval(), 1, "MikkT normal map toggle must be ON (1)")
+        self.assertEqual(subnet.evalParm("rotation_primvar_name"), "tangentfield")
+        self.assertEqual(subnet.parmTuple("base_color").eval(), (1.0, 1.0, 1.0))
+        self.assertIsNotNone(subnet.node("ao_tex_switch"))
+        self.assertEqual(subnet.node("ao_tex_switch").input(1), subnet.node("ao"))
 
     def test_export_universal_shader_presets_to_temp_dir(self):
         with tempfile.TemporaryDirectory() as tmp:

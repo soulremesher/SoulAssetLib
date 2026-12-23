@@ -45,6 +45,20 @@ class TestShaderMixers(unittest.TestCase):
         self.assertIn("noise_high_freq", parms)
         self.assertIn("noise_high_amount", parms)
 
+        # Salt / Snow Layer enhancements & Karma XPU preview
+        for expected in (
+            "enable_creep", "creep_height", "creep_strength",
+            "enable_crevice", "crevice_radius", "crevice_strength", "crevice_samples",
+            "enable_exclude_mask", "exclude_mask_name",
+            "top_layer_source", "layer_colorr", "layer_roughness",
+            "layer_sss_weight", "layer_coat_weight", "layer_bump_strength", "layer_disp_amount",
+        ):
+            self.assertIn(expected, parms, f"Missing ShaderMixNormal parm: {expected}")
+        self.assertEqual(subnet.node("pos_rest").parm("geomprop").evalAsString(), "rest")
+        self.assertEqual(subnet.node("preview_unlit").type().name(), "mtlxopen_pbr_surface")
+        self.assertIsNotNone(subnet.node("builtin_layer_surface"))
+        self.assertIsNotNone(subnet.node("builtin_layer_disp"))
+
         # Check Network Boxes
         boxes = subnet.networkBoxes()
         self.assertEqual(len(boxes), 9)
@@ -94,6 +108,18 @@ class TestShaderMixers(unittest.TestCase):
         # Dual Noise Parameters
         self.assertIn("noise_low_freq", parms)
         self.assertIn("noise_high_freq", parms)
+
+        # EdgeWear enhancements: curvature_source, dir_bias, displayColor, edge bump, rest space
+        for expected in (
+            "curvature_source", "curv_primvar_name",
+            "enable_dir_bias", "dir_bias_vecx", "dir_bias_angle", "dir_bias_strength",
+            "wear_use_color_primvar", "wear_color_primvar_name", "wear_edge_bump",
+        ):
+            self.assertIn(expected, parms, f"Missing ShaderMixEdgeWear parm: {expected}")
+        self.assertEqual(subnet.node("pos_rest").parm("geomprop").evalAsString(), "rest")
+        self.assertEqual(subnet.node("sp_mask_rgb").parm("geomprop").evalAsString(), "mask_rgb")
+        self.assertIsNotNone(subnet.node("wear_edge_bump"))
+        self.assertIsNotNone(subnet.node("wear_color_primvar"))
 
         # Upstream shader inspection (OpenPBR fallback & connected shader)
         fallback_col = (

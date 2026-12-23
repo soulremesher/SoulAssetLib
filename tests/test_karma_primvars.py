@@ -188,18 +188,33 @@ class KarmaPrimvarsTests(unittest.TestCase):
         self.assertEqual(op_ramp_sw.input(0), op_prim_sw)
 
         # 6. AO: Primvar multiplied BEFORE ramp & max switch for activation
+        ao_tex_sw = subnet.node('ao_tex_switch')
         ao_prim_sw = subnet.node('ao_primvar_switch')
         ao_rampf = subnet.node('ao_rampf')
         ao_ramp_sw = subnet.node('ao_ramp_switch')
         ao_pv = subnet.node('ao_primvar')
         ao_active_max = subnet.node('ao_active_max')
+        sp_mask_rgb = subnet.node('sp_mask_rgb')
+        karma_ao = subnet.node('karma_ao')
 
+        self.assertIsNotNone(ao_tex_sw)
+        self.assertEqual(ao_tex_sw.input(1).name(), 'ao_float' if ao_tex_sw.input(1).name() == 'ao_float' else 'ao')
         self.assertIsNotNone(ao_prim_sw)
         self.assertIsNotNone(ao_pv)
         self.assertIsNotNone(ao_active_max)
+        self.assertIsNotNone(sp_mask_rgb)
+        self.assertEqual(sp_mask_rgb.parm('geomprop').evalAsString(), 'mask_rgb')
+        self.assertIsNotNone(karma_ao)
         self.assertIn(ao_pv.parm('signature').evalAsString(), ('default', 'float'))
         self.assertEqual(ao_rampf.input(0), ao_prim_sw)
         self.assertEqual(ao_ramp_sw.input(0), ao_prim_sw)
+
+        # Curvature effect nodes exist and wire through switch
+        self.assertIsNotNone(subnet.parm('use_curvature_effect'))
+        self.assertIsNotNone(subnet.parm('curvature_source'))
+        self.assertIsNotNone(subnet.node('curv_color_switch'))
+        self.assertIsNotNone(subnet.node('curv_rough_switch'))
+        self.assertIsNotNone(subnet.node('karma_curvature'))
 
     def test_primvars_in_standard_surface_mode(self):
         """Verify primvars work seamlessly when material_type='standard' (mtlxstandard_surface)."""
@@ -286,7 +301,7 @@ class KarmaPrimvarsTests(unittest.TestCase):
             self.assertIsNotNone(subnet.parm('use_rotation_primvar'), mode)
             self.assertIsNotNone(subnet.parm('rotation_primvar_name'), mode)
             self.assertEqual(subnet.evalParm('use_rotation_primvar'), 0, mode)
-            self.assertEqual(subnet.evalParm('rotation_primvar_name'), 'uv_rot', mode)
+            self.assertEqual(subnet.evalParm('rotation_primvar_name'), 'tangentfield', mode)
 
             remap = subnet.node('rotation_primvar_remap')
             self.assertIsNotNone(remap, mode)

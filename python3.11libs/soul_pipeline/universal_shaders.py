@@ -177,6 +177,20 @@ def build_universal_shader_subnet(
     if resolved_type == "mtlximage":
         configure_mtlx_normal_branch(subnet)
 
+    # Default base_color to pure white so vertex color (displayColor) and BW detail
+    # textures multiply 1:1 without an implicit 20% darkening.
+    bc_parm = subnet.parmTuple("base_color")
+    if bc_parm is not None:
+        with contextlib.suppress(Exception):
+            bc_parm.set((1.0, 1.0, 1.0))
+    bc_pnode = subnet.node("base_color_parm")
+    if bc_pnode is not None:
+        for ch in ("colordefr", "colordefg", "colordefb"):
+            p = bc_pnode.parm(ch)
+            if p is not None:
+                with contextlib.suppress(Exception):
+                    p.set(1.0)
+
     with contextlib.suppress(Exception):
         subnet.setMaterialFlag(True)
     return subnet

@@ -337,7 +337,7 @@ class KarmaBuilder(MaterialBuilder):
             subnet, 'use_rotation_primvar', 'Use Rotation Primvar', 0
         )
         rot_primvar_name_pn = self._create_string_parm_node(
-            subnet, 'rotation_primvar_name', 'Rotation Primvar Name', 'uv_rot'
+            subnet, 'rotation_primvar_name', 'Rotation Primvar Name', 'tangentfield'
         )
         rot_primvar = self._create_primvar_reader(
             subnet, 'rotation_primvar', 'float', rot_primvar_name_pn, 0.0
@@ -577,12 +577,22 @@ class KarmaBuilder(MaterialBuilder):
         bc_mult.setInput(0, bc_primvar_sw, 0)
         bc_mult.setInput(1, bc_color_pn, 0)
 
-        # Switch between constant base_color path (0) when texture is disabled, and multiplied texture (1)
+        bc_tex_strength_pn = self._create_float_parm_node(
+            subnet, 'basecolor_tex_strength', 'Texture Strength', 1.0, 0.0, 1.0
+        )
+        bc_tex_strength_mix = subnet.createNode('mtlxmix', 'basecolor_tex_strength_mix')
+        with contextlib.suppress(Exception):
+            bc_tex_strength_mix.parm('signature').set('color3')
+        bc_tex_strength_mix.setInput(0, bc_mult, 0)      # fg (mix=1): full texture * vertex color
+        bc_tex_strength_mix.setInput(1, bc_const_sw, 0)  # bg (mix=0): vertex color / base_color only
+        bc_tex_strength_mix.setInput(2, bc_tex_strength_pn, 0)
+
+        # Switch between constant base_color path (0) when texture is disabled, and blended texture (1)
         bc_switch = subnet.createNode('mtlxswitch', 'basecolor_switch')
         with contextlib.suppress(Exception):
             bc_switch.parm('signature').set('color3I')
         bc_switch.setInput(0, bc_const_sw, 0)
-        bc_switch.setInput(1, bc_mult, 0)
+        bc_switch.setInput(1, bc_tex_strength_mix, 0)
         try:
             bc_switch.setNamedInput('which', use_bc_toggle, 0)
         except Exception:
@@ -1103,7 +1113,7 @@ class KarmaBuilder(MaterialBuilder):
         disp_node.setInput(1, disp_scale, 0)
 
         # ===================================================================
-        # SECTION 11: Ambient Occlusion
+        # SECTION 11: Ambient Occlusion (+ SP_Paint mask_rgb & Karma AO)
         # ===================================================================
         ao_has_tex = bool(ao_path) or (arm_splitter is not None and not ao_path)
         ao_pn = self._create_texture_parm_node(subnet, 'ao', ao_path)
@@ -1123,6 +1133,36 @@ class KarmaBuilder(MaterialBuilder):
         ao_primvar = self._create_primvar_reader(
             subnet, 'ao_primvar', 'float', ao_primvar_name_pn, 1.0
         )
+        use_sp_mask_ao_toggle = self._create_toggle_parm_node(
+            subnet, 'use_sp_mask_ao', 'Use SP_Paint AO (mask_rgb.g)', 0
+        )
+        use_karma_ao_toggle = self._create_toggle_parm_node(
+            subnet, 'use_karma_ao', 'Use Karma Raytraced AO', 0
+        )
+        karma_ao_dist_pn = self._create_float_parm_node(
+            subnet, 'karma_ao_distance', 'AO Max Distance', 0.5, 0.01, 5.0
+        )
+        karma_ao_cone_pn = self._create_float_parm_node(
+            subnet, 'karma_ao_coneangle', 'AO Cone Angle', 90.0, 1.0, 180.0
+        )
+        ao_strength_pn = self._create_float_parm_node(
+            subnet, 'ao_strength', 'AO Strength', 1.0, 0.0, 1.0
+        )
+        ao_color_pn = self._create_color_parm_node(
+            subnet, 'ao_color', 'AO Tint Color', (0.0, 0.0, 0.0)
+        )
+
+        # Shared SP_Paint mask_rgb reader: R=soulnoise, G=ao_mask, B=curvature
+        sp_mask_rgb = subnet.createNode('mtlxgeompropvalue', 'sp_mask_rgb')
+        with contextlib.suppress(Exception):
+            sp_mask_rgb.parm('signature').set('vector3')
+            sp_mask_rgb.parm('geomprop').set('mask_rgb')
+            sp_mask_rgb.parm('default_vector3x').set(1.0)
+            sp_mask_rgb.parm('default_vector3y').set(1.0)
+            sp_mask_rgb.parm('default_vector3z').set(0.5)
+
+        sp_mask_rgb_sep = subnet.createNode('mtlxseparate3v', 'sp_mask_rgb_sep')
+        sp_mask_rgb_sep.setInput(0, sp_mask_rgb, 0)
 
         ao_tex = self._make_texture_node(
             subnet, 'ao', ao_path, is_srgb=False, signature='float',
@@ -1139,17 +1179,28 @@ class KarmaBuilder(MaterialBuilder):
 
         ao_source = arm_splitter if (arm_splitter is not None and not ao_path) else ao_tex
 
-        # Multiply AO source by AO Primvar BEFORE the AO ramp
+        # Always wire ao_source through ao_tex_switch so enabling use_ao_texture later works even when initialized with no map
+        ao_tex_sw = subnet.createNode('mtlxswitch', 'ao_tex_switch')
+        with contextlib.suppress(Exception):
+            ao_tex_sw.parm('signature').set('floatI')
+        ao_tex_sw.setInput(0, ao_const, 0)
+        ao_tex_sw.setInput(1, ao_source, 0)
+        try:
+            ao_tex_sw.setNamedInput('which', use_ao_toggle, 0)
+        except Exception:
+            ao_tex_sw.setInput(10, use_ao_toggle, 0)
+
+        # Multiply AO texture switch by AO Primvar
         ao_primvar_mult = subnet.createNode('mtlxmultiply', 'ao_primvar_mult')
         with contextlib.suppress(Exception):
             ao_primvar_mult.parm('signature').set('float')
-        ao_primvar_mult.setInput(0, ao_source if ao_has_tex else ao_const, 0)
+        ao_primvar_mult.setInput(0, ao_tex_sw, 0)
         ao_primvar_mult.setInput(1, ao_primvar, 0)
 
         ao_primvar_sw = subnet.createNode('mtlxswitch', 'ao_primvar_switch')
         with contextlib.suppress(Exception):
             ao_primvar_sw.parm('signature').set('floatI')
-        ao_primvar_sw.setInput(0, ao_source if ao_has_tex else ao_const, 0)
+        ao_primvar_sw.setInput(0, ao_tex_sw, 0)
         ao_primvar_sw.setInput(1, ao_primvar_mult, 0)
         try:
             ao_primvar_sw.setNamedInput('which', use_ao_primvar_toggle, 0)
@@ -1172,12 +1223,63 @@ class KarmaBuilder(MaterialBuilder):
         except Exception:
             ao_ramp_sw.setInput(10, use_ao_ramp_toggle, 0)
 
-        # If either use_ao_texture or use_ao_primvar is active, pass ao_ramp_sw; else ao_const (1.0)
+        # Multiply SP_Paint AO (mask_rgb.g) if enabled
+        sp_ao_mult = subnet.createNode('mtlxmultiply', 'sp_mask_ao_mult')
+        with contextlib.suppress(Exception):
+            sp_ao_mult.parm('signature').set('float')
+        sp_ao_mult.setInput(0, ao_ramp_sw, 0)
+        sp_ao_mult.setInput(1, sp_mask_rgb_sep, 1)
+
+        sp_ao_sw = subnet.createNode('mtlxswitch', 'sp_mask_ao_switch')
+        with contextlib.suppress(Exception):
+            sp_ao_sw.parm('signature').set('floatI')
+        sp_ao_sw.setInput(0, ao_ramp_sw, 0)
+        sp_ao_sw.setInput(1, sp_ao_mult, 0)
+        try:
+            sp_ao_sw.setNamedInput('which', use_sp_mask_ao_toggle, 0)
+        except Exception:
+            sp_ao_sw.setInput(10, use_sp_mask_ao_toggle, 0)
+
+        # Multiply Karma Raytraced AO if enabled
+        karma_ao = subnet.createNode('mtlxambientocclusion', 'karma_ao')
+        with contextlib.suppress(Exception):
+            karma_ao.setNamedInput('coneangle', karma_ao_cone_pn, 0)
+            karma_ao.setNamedInput('maxdistance', karma_ao_dist_pn, 0)
+
+        karma_ao_mult = subnet.createNode('mtlxmultiply', 'karma_ao_mult')
+        with contextlib.suppress(Exception):
+            karma_ao_mult.parm('signature').set('float')
+        karma_ao_mult.setInput(0, sp_ao_sw, 0)
+        karma_ao_mult.setInput(1, karma_ao, 0)
+
+        karma_ao_sw = subnet.createNode('mtlxswitch', 'karma_ao_switch')
+        with contextlib.suppress(Exception):
+            karma_ao_sw.parm('signature').set('floatI')
+        karma_ao_sw.setInput(0, sp_ao_sw, 0)
+        karma_ao_sw.setInput(1, karma_ao_mult, 0)
+        try:
+            karma_ao_sw.setNamedInput('which', use_karma_ao_toggle, 0)
+        except Exception:
+            karma_ao_sw.setInput(10, use_karma_ao_toggle, 0)
+
+        # Activate AO if any AO source toggle is ON
         ao_active_max = subnet.createNode('mtlxmax', 'ao_active_max')
         with contextlib.suppress(Exception):
             ao_active_max.parm('signature').set('float')
         ao_active_max.setInput(0, use_ao_toggle, 0)
         ao_active_max.setInput(1, use_ao_primvar_toggle, 0)
+
+        ao_active_max2 = subnet.createNode('mtlxmax', 'ao_active_max2')
+        with contextlib.suppress(Exception):
+            ao_active_max2.parm('signature').set('float')
+        ao_active_max2.setInput(0, use_sp_mask_ao_toggle, 0)
+        ao_active_max2.setInput(1, use_karma_ao_toggle, 0)
+
+        ao_active_max_all = subnet.createNode('mtlxmax', 'ao_active_max_all')
+        with contextlib.suppress(Exception):
+            ao_active_max_all.parm('signature').set('float')
+        ao_active_max_all.setInput(0, ao_active_max, 0)
+        ao_active_max_all.setInput(1, ao_active_max2, 0)
 
         ao_switch = subnet.createNode('mtlxswitch', 'ao_switch')
         try:
@@ -1185,18 +1287,238 @@ class KarmaBuilder(MaterialBuilder):
         except Exception:
             pass
         ao_switch.setInput(0, ao_const, 0)
-        ao_switch.setInput(1, ao_ramp_sw, 0)
+        ao_switch.setInput(1, karma_ao_sw, 0)
         try:
-            ao_switch.setNamedInput('which', ao_active_max, 0)
+            ao_switch.setNamedInput('which', ao_active_max_all, 0)
         except Exception:
-            ao_switch.setInput(10, ao_active_max, 0)
+            ao_switch.setInput(10, ao_active_max_all, 0)
 
-        # Multiply Base Color by AO
+        # AO Strength & Tint: bc_cc * mix(1.0, ao_color, 1.0 - mix(1.0, ao_switch, ao_strength))
+        ao_effective_mix = subnet.createNode('mtlxmix', 'ao_effective_mix')
+        with contextlib.suppress(Exception):
+            ao_effective_mix.parm('signature').set('float')
+        ao_effective_mix.setInput(0, ao_switch, 0)  # fg (strength=1)
+        ao_effective_mix.setInput(1, ao_const, 0)   # bg (strength=0)
+        ao_effective_mix.setInput(2, ao_strength_pn, 0)
+
+        ao_white = subnet.createNode('mtlxconstant', 'ao_white')
+        with contextlib.suppress(Exception):
+            ao_white.parm('signature').set('color3')
+            ao_white.parm('value_color3r').set(1.0)
+            ao_white.parm('value_color3g').set(1.0)
+            ao_white.parm('value_color3b').set(1.0)
+
+        ao_tint_mix = subnet.createNode('mtlxmix', 'ao_tint_mix')
+        with contextlib.suppress(Exception):
+            ao_tint_mix.parm('signature').set('color3')
+        ao_tint_mix.setInput(0, ao_white, 0)     # fg (ao=1 -> unoccluded)
+        ao_tint_mix.setInput(1, ao_color_pn, 0)  # bg (ao=0 -> tint color)
+        ao_tint_mix.setInput(2, ao_effective_mix, 0)
+
+        # Multiply Base Color by AO (identical to bc_cc * ao_switch when ao_color=(0,0,0), ao_strength=1)
         ao_mult = subnet.createNode('mtlxmultiply', 'ao_mult')
         with contextlib.suppress(Exception):
-            ao_mult.parm('signature').set('color3FA')
+            ao_mult.parm('signature').set('color3')
         ao_mult.setInput(0, bc_cc, 0)
-        ao_mult.setInput(1, ao_switch, 0)
+        ao_mult.setInput(1, ao_tint_mix, 0)
+
+        # ===================================================================
+        # SECTION 11b: Curvature Effects (SP_Paint / Karma / Primvar)
+        # ===================================================================
+        use_curv_toggle = self._create_toggle_parm_node(
+            subnet, 'use_curvature_effect', 'Enable Curvature Effect', 0
+        )
+        curv_source_pn = subnet.createNode('parameter', 'curvature_source_parm')
+        with contextlib.suppress(Exception):
+            curv_source_pn.parm('parmtype').set('int')
+            curv_source_pn.parm('intdef').set(0)
+            curv_source_pn.parm('parmname').set('curvature_source')
+            curv_source_pn.parm('parmlabel').set('Curvature Source')
+            curv_source_pn.parm('parmscope').set('subnet')
+            curv_source_pn.parm('hasconnector').set(1)
+        curv_primvar_name_pn = self._create_string_parm_node(
+            subnet, 'curvature_primvar_name', 'Curvature Primvar Name', 'curvature'
+        )
+        curv_radius_pn = self._create_float_parm_node(
+            subnet, 'karma_curv_radius', 'Curvature Radius', 0.05, 0.001, 1.0
+        )
+        curv_samples_pn = subnet.createNode('parameter', 'karma_curv_samples_parm')
+        with contextlib.suppress(Exception):
+            curv_samples_pn.parm('parmtype').set('int')
+            curv_samples_pn.parm('intdef').set(16)
+            curv_samples_pn.parm('parmname').set('karma_curv_samples')
+            curv_samples_pn.parm('parmlabel').set('Curvature Samples')
+            curv_samples_pn.parm('parmscope').set('subnet')
+            curv_samples_pn.parm('rangeflt1').set(1)
+            curv_samples_pn.parm('rangeflt2').set(64)
+            curv_samples_pn.parm('hasconnector').set(1)
+        curv_edge_col_pn = self._create_color_parm_node(
+            subnet, 'curv_edge_color', 'Edge Highlight Color', (1.0, 1.0, 1.0)
+        )
+        curv_edge_str_pn = self._create_float_parm_node(
+            subnet, 'curv_edge_strength', 'Edge Highlight Strength', 0.25, 0.0, 1.0
+        )
+        curv_cav_col_pn = self._create_color_parm_node(
+            subnet, 'curv_cavity_color', 'Cavity Tint Color', (0.15, 0.12, 0.10)
+        )
+        curv_cav_str_pn = self._create_float_parm_node(
+            subnet, 'curv_cavity_strength', 'Cavity Tint Strength', 0.25, 0.0, 1.0
+        )
+        curv_rough_off_pn = self._create_float_parm_node(
+            subnet, 'curv_roughness_offset', 'Curvature Roughness Offset', 0.0, -0.5, 0.5
+        )
+
+        # Constants for 0.5-centered curvature normalization
+        curv_half = subnet.createNode('mtlxconstant', 'curv_const_half')
+        with contextlib.suppress(Exception):
+            curv_half.parm('signature').set('float')
+            curv_half.parm('value').set(0.5)
+        curv_two = subnet.createNode('mtlxconstant', 'curv_const_two')
+        with contextlib.suppress(Exception):
+            curv_two.parm('signature').set('float')
+            curv_two.parm('value').set(2.0)
+
+        def _norm_convex(parent_sn, tag, src_node, src_out):
+            sub = parent_sn.createNode('mtlxsubtract', f'{tag}_sub')
+            sub.setInput(0, src_node, src_out)
+            sub.setInput(1, curv_half, 0)
+            mul = parent_sn.createNode('mtlxmultiply', f'{tag}_mul')
+            mul.setInput(0, sub, 0)
+            mul.setInput(1, curv_two, 0)
+            clp = parent_sn.createNode('mtlxclamp', f'{tag}_clamp')
+            clp.setInput(0, mul, 0)
+            with contextlib.suppress(Exception):
+                clp.parm('low').set(0.0)
+                clp.parm('high').set(1.0)
+            return sub, mul, clp
+
+        def _norm_concave(parent_sn, tag, src_node, src_out):
+            sub = parent_sn.createNode('mtlxsubtract', f'{tag}_sub')
+            sub.setInput(0, curv_half, 0)
+            sub.setInput(1, src_node, src_out)
+            mul = parent_sn.createNode('mtlxmultiply', f'{tag}_mul')
+            mul.setInput(0, sub, 0)
+            mul.setInput(1, curv_two, 0)
+            clp = parent_sn.createNode('mtlxclamp', f'{tag}_clamp')
+            clp.setInput(0, mul, 0)
+            with contextlib.suppress(Exception):
+                clp.parm('low').set(0.0)
+                clp.parm('high').set(1.0)
+            return sub, mul, clp
+
+        # Source 0: SP_Paint mask_rgb.b
+        curv_sp_conv_nodes = _norm_convex(subnet, 'curv_sp_conv', sp_mask_rgb_sep, 2)
+        curv_sp_conc_nodes = _norm_concave(subnet, 'curv_sp_conc', sp_mask_rgb_sep, 2)
+
+        # Source 1: Karma raytraced curvature
+        kma_curv_node = subnet.createNode('kma_curvature', 'karma_curvature')
+        kma_curv_node.setInput(0, geom_norm, 0)
+        with contextlib.suppress(Exception):
+            kma_curv_node.setNamedInput('maxdistance', curv_radius_pn, 0)
+            kma_curv_node.setNamedInput('samples', curv_samples_pn, 0)
+        curv_kma_conv_nodes = _norm_convex(subnet, 'curv_kma_conv', kma_curv_node, 1)
+        curv_kma_conc_nodes = _norm_concave(subnet, 'curv_kma_conc', kma_curv_node, 2)
+
+        # Source 2: Explicit primvar attribute
+        curv_pv_node = self._create_primvar_reader(
+            subnet, 'curvature_primvar', 'float', curv_primvar_name_pn, 0.5
+        )
+        curv_pv_conv_nodes = _norm_convex(subnet, 'curv_pv_conv', curv_pv_node, 0)
+        curv_pv_conc_nodes = _norm_concave(subnet, 'curv_pv_conc', curv_pv_node, 0)
+
+        curv_conv_sw = subnet.createNode('mtlxswitch', 'curv_convex_switch')
+        with contextlib.suppress(Exception):
+            curv_conv_sw.parm('signature').set('floatI')
+        curv_conv_sw.setInput(0, curv_sp_conv_nodes[2], 0)
+        curv_conv_sw.setInput(1, curv_kma_conv_nodes[2], 0)
+        curv_conv_sw.setInput(2, curv_pv_conv_nodes[2], 0)
+        try:
+            curv_conv_sw.setNamedInput('which', curv_source_pn, 0)
+        except Exception:
+            curv_conv_sw.setInput(10, curv_source_pn, 0)
+
+        curv_conc_sw = subnet.createNode('mtlxswitch', 'curv_concave_switch')
+        with contextlib.suppress(Exception):
+            curv_conc_sw.parm('signature').set('floatI')
+        curv_conc_sw.setInput(0, curv_sp_conc_nodes[2], 0)
+        curv_conc_sw.setInput(1, curv_kma_conc_nodes[2], 0)
+        curv_conc_sw.setInput(2, curv_pv_conc_nodes[2], 0)
+        try:
+            curv_conc_sw.setNamedInput('which', curv_source_pn, 0)
+        except Exception:
+            curv_conc_sw.setInput(10, curv_source_pn, 0)
+
+        # Curvature color blending (cavity tint then edge highlight)
+        curv_cav_fac = subnet.createNode('mtlxmultiply', 'curv_cavity_factor')
+        with contextlib.suppress(Exception):
+            curv_cav_fac.parm('signature').set('float')
+        curv_cav_fac.setInput(0, curv_conc_sw, 0)
+        curv_cav_fac.setInput(1, curv_cav_str_pn, 0)
+
+        curv_cav_mix = subnet.createNode('mtlxmix', 'curv_cavity_mix')
+        with contextlib.suppress(Exception):
+            curv_cav_mix.parm('signature').set('color3')
+        curv_cav_mix.setInput(0, curv_cav_col_pn, 0)
+        curv_cav_mix.setInput(1, ao_mult, 0)
+        curv_cav_mix.setInput(2, curv_cav_fac, 0)
+
+        curv_edge_fac = subnet.createNode('mtlxmultiply', 'curv_edge_factor')
+        with contextlib.suppress(Exception):
+            curv_edge_fac.parm('signature').set('float')
+        curv_edge_fac.setInput(0, curv_conv_sw, 0)
+        curv_edge_fac.setInput(1, curv_edge_str_pn, 0)
+
+        curv_edge_mix = subnet.createNode('mtlxmix', 'curv_edge_mix')
+        with contextlib.suppress(Exception):
+            curv_edge_mix.parm('signature').set('color3')
+        curv_edge_mix.setInput(0, curv_edge_col_pn, 0)
+        curv_edge_mix.setInput(1, curv_cav_mix, 0)
+        curv_edge_mix.setInput(2, curv_edge_fac, 0)
+
+        curv_col_sw = subnet.createNode('mtlxswitch', 'curv_color_switch')
+        with contextlib.suppress(Exception):
+            curv_col_sw.parm('signature').set('color3I')
+        curv_col_sw.setInput(0, ao_mult, 0)
+        curv_col_sw.setInput(1, curv_edge_mix, 0)
+        try:
+            curv_col_sw.setNamedInput('which', use_curv_toggle, 0)
+        except Exception:
+            curv_col_sw.setInput(10, use_curv_toggle, 0)
+
+        # Curvature roughness offset: r_switch + (convex - concave) * curv_roughness_offset
+        curv_signed = subnet.createNode('mtlxsubtract', 'curv_signed')
+        with contextlib.suppress(Exception):
+            curv_signed.parm('signature').set('float')
+        curv_signed.setInput(0, curv_conv_sw, 0)
+        curv_signed.setInput(1, curv_conc_sw, 0)
+
+        curv_r_delta = subnet.createNode('mtlxmultiply', 'curv_rough_delta')
+        with contextlib.suppress(Exception):
+            curv_r_delta.parm('signature').set('float')
+        curv_r_delta.setInput(0, curv_signed, 0)
+        curv_r_delta.setInput(1, curv_rough_off_pn, 0)
+
+        curv_r_add = subnet.createNode('mtlxadd', 'curv_rough_add')
+        with contextlib.suppress(Exception):
+            curv_r_add.parm('signature').set('float')
+        curv_r_add.setInput(0, r_switch, 0)
+        curv_r_add.setInput(1, curv_r_delta, 0)
+
+        curv_r_clamp = subnet.createNode('mtlxclamp', 'curv_rough_clamp')
+        with contextlib.suppress(Exception):
+            curv_r_clamp.parm('low').set(0.0)
+            curv_r_clamp.parm('high').set(1.0)
+        curv_r_clamp.setInput(0, curv_r_add, 0)
+
+        curv_r_sw = subnet.createNode('mtlxswitch', 'curv_rough_switch')
+        with contextlib.suppress(Exception):
+            curv_r_sw.parm('signature').set('floatI')
+        curv_r_sw.setInput(0, r_switch, 0)
+        curv_r_sw.setInput(1, curv_r_clamp, 0)
+        try:
+            curv_r_sw.setNamedInput('which', use_curv_toggle, 0)
+        except Exception:
+            curv_r_sw.setInput(10, use_curv_toggle, 0)
 
         # ===================================================================
         # SECTION 12: UV Coordinates
@@ -1271,7 +1593,7 @@ class KarmaBuilder(MaterialBuilder):
             with contextlib.suppress(Exception):
                 ss_weight_pn.parm('floatdef').set(0.5)
 
-        shader_bc_input = ao_mult
+        shader_bc_input = curv_col_sw
 
         # MC013 puzzle-matte: puzzlematte → mtlxseparate3c → mix chain → mtlxmultiply
         #                     → mtlxswitch → base_color
@@ -1316,11 +1638,11 @@ class KarmaBuilder(MaterialBuilder):
             mul = subnet.createNode('mtlxmultiply', 'mtlxmultiply1')
             with contextlib.suppress(Exception): mul.parm('signature').set('color3')
             mul.setInput(0, mix1, 0)
-            mul.setInput(1, ao_mult, 0)
+            mul.setInput(1, curv_col_sw, 0)
 
             sw = subnet.createNode('mtlxswitch', 'mtlxswitch1')
             with contextlib.suppress(Exception): sw.parm('signature').set('color3I')
-            sw.setInput(0, ao_mult, 0)
+            sw.setInput(0, curv_col_sw, 0)
             sw.setInput(1, mul, 0)
             try:
                 sw.setNamedInput('which', use_pm, 0)
@@ -1339,7 +1661,7 @@ class KarmaBuilder(MaterialBuilder):
             _set_shader_in('base_metalness', m_switch)
             _set_shader_in('specular_weight', spec_weight_pn)
             _set_shader_in('specular_color', spec_col_pn)
-            _set_shader_in('specular_roughness', r_switch)
+            _set_shader_in('specular_roughness', curv_r_sw)
             _set_shader_in('specular_ior', spec_ior_pn)
             _set_shader_in('specular_roughness_anisotropy', r_aniso_pn)
             _set_shader_in('transmission_weight', trans_weight_pn)
@@ -1372,7 +1694,7 @@ class KarmaBuilder(MaterialBuilder):
             _set_shader_in('metalness', m_switch)
             _set_shader_in('specular', spec_weight_pn)
             _set_shader_in('specular_color', spec_col_pn)
-            _set_shader_in('specular_roughness', r_switch)
+            _set_shader_in('specular_roughness', curv_r_sw)
             _set_shader_in('specular_IOR', spec_ior_pn)
             _set_shader_in('specular_anisotropy', r_aniso_pn)
             _set_shader_in('transmission', trans_weight_pn)
@@ -1590,16 +1912,18 @@ class KarmaBuilder(MaterialBuilder):
             (subnet.node('basecolor_const_primvar_mult'), (6.0, -1.0)),
             (subnet.node('basecolor_const_primvar_switch'), (9.0, -1.0)),
             (subnet.node('basecolor_mult'), (16.5, 4.5)),
-            (subnet.node('basecolor_switch'), (19.0, 4.5)),
-            (subnet.node('basecolor_colorcorrect'), (21.5, 4.5)),
-            (subnet.node('basecolor_hue_parm'), (21.5, 2.0)),
-            (subnet.node('basecolor_saturation_parm'), (21.5, 0.5)),
-            (subnet.node('basecolor_gamma_parm'), (21.5, -1.0)),
-            (subnet.node('basecolor_contrast_parm'), (21.5, -2.5)),
-            (subnet.node('basecolor_exposure_parm'), (24.0, 2.0)),
-            (subnet.node('basecolor_gain_parm'), (24.0, 0.5)),
-            (subnet.node('basecolor_lift_parm'), (24.0, -1.0)),
-            (subnet.node('base_color_factor'), (24.5, 4.5)),
+            (subnet.node('basecolor_tex_strength_parm'), (16.5, 2.0)),
+            (subnet.node('basecolor_tex_strength_mix'), (18.0, 3.0)),
+            (subnet.node('basecolor_switch'), (20.5, 4.5)),
+            (subnet.node('basecolor_colorcorrect'), (23.0, 4.5)),
+            (subnet.node('basecolor_hue_parm'), (23.0, 2.0)),
+            (subnet.node('basecolor_saturation_parm'), (23.0, 0.5)),
+            (subnet.node('basecolor_gamma_parm'), (23.0, -1.0)),
+            (subnet.node('basecolor_contrast_parm'), (23.0, -2.5)),
+            (subnet.node('basecolor_exposure_parm'), (25.5, 2.0)),
+            (subnet.node('basecolor_gain_parm'), (25.5, 0.5)),
+            (subnet.node('basecolor_lift_parm'), (25.5, -1.0)),
+            (subnet.node('base_color_factor'), (26.0, 4.5)),
         ]
         b_bc = make_box('netbox_basecolor', 'Base Color', (0.75, 0.45, 0.2), bc_nodes)
 
@@ -1719,19 +2043,89 @@ class KarmaBuilder(MaterialBuilder):
             (subnet.node('use_ao_ramp_parm'), (0.0, 1.5)),
             (subnet.node('use_ao_primvar_parm'), (0.0, 0.0)),
             (subnet.node('ao_primvar_name_parm'), (0.0, -1.5)),
+            (subnet.node('use_sp_mask_ao_parm'), (0.0, -3.0)),
+            (subnet.node('use_karma_ao_parm'), (0.0, -4.5)),
+            (subnet.node('karma_ao_distance_parm'), (0.0, -6.0)),
+            (subnet.node('karma_ao_coneangle_parm'), (0.0, -7.5)),
+            (subnet.node('ao_strength_parm'), (0.0, -9.0)),
+            (subnet.node('ao_color_parm'), (0.0, -10.5)),
             (subnet.node('ao_primvar'), (3.0, -1.0)),
+            (subnet.node('sp_mask_rgb'), (3.0, -3.5)),
+            (subnet.node('sp_mask_rgb_sep'), (5.5, -3.5)),
+            (subnet.node('karma_ao'), (3.0, -6.5)),
             (subnet.node('ao'), (3.0, 3.0)),
             (subnet.node('ao_float'), (4.5, 3.0)),
-            (subnet.node('ao_primvar_mult'), (6.0, 2.0)),
-            (subnet.node('ao_primvar_switch'), (8.5, 3.0)),
-            (subnet.node('ao_rampf'), (11.0, 1.0)),
-            (subnet.node('ao_ramp_switch'), (13.5, 3.0)),
-            (subnet.node('ao_const'), (13.5, 1.0)),
-            (subnet.node('ao_active_max'), (13.5, -0.5)),
-            (subnet.node('ao_switch'), (16.0, 3.0)),
-            (subnet.node('ao_mult'), (18.5, 3.0)),
+            (subnet.node('ao_const'), (5.5, 1.0)),
+            (subnet.node('ao_tex_switch'), (7.0, 3.0)),
+            (subnet.node('ao_primvar_mult'), (9.0, 2.0)),
+            (subnet.node('ao_primvar_switch'), (11.5, 3.0)),
+            (subnet.node('ao_rampf'), (13.5, 1.0)),
+            (subnet.node('ao_ramp_switch'), (15.5, 3.0)),
+            (subnet.node('sp_mask_ao_mult'), (17.5, 2.0)),
+            (subnet.node('sp_mask_ao_switch'), (19.5, 3.0)),
+            (subnet.node('karma_ao_mult'), (21.5, 2.0)),
+            (subnet.node('karma_ao_switch'), (23.5, 3.0)),
+            (subnet.node('ao_active_max'), (13.5, -1.5)),
+            (subnet.node('ao_active_max2'), (13.5, -3.0)),
+            (subnet.node('ao_active_max_all'), (16.5, -2.2)),
+            (subnet.node('ao_switch'), (25.5, 3.0)),
+            (subnet.node('ao_effective_mix'), (27.5, 1.5)),
+            (subnet.node('ao_white'), (27.5, -0.5)),
+            (subnet.node('ao_tint_mix'), (29.5, 1.5)),
+            (subnet.node('ao_mult'), (31.5, 3.0)),
         ]
         b_ao = make_box('netbox_ao', 'Ambient Occlusion', (0.4, 0.35, 0.3), ao_nodes)
+
+        # -------------------------------------------------------------------
+        # Section 9b: Curvature Effects (Burnt Sienna)
+        # -------------------------------------------------------------------
+        curv_nodes = [
+            (subnet.node('use_curvature_effect_parm'), (0.0, 6.0)),
+            (subnet.node('curvature_source_parm'), (0.0, 4.5)),
+            (subnet.node('curvature_primvar_name_parm'), (0.0, 3.0)),
+            (subnet.node('karma_curv_radius_parm'), (0.0, 1.5)),
+            (subnet.node('karma_curv_samples_parm'), (0.0, 0.0)),
+            (subnet.node('curv_edge_color_parm'), (0.0, -1.5)),
+            (subnet.node('curv_edge_strength_parm'), (0.0, -3.0)),
+            (subnet.node('curv_cavity_color_parm'), (0.0, -4.5)),
+            (subnet.node('curv_cavity_strength_parm'), (0.0, -6.0)),
+            (subnet.node('curv_roughness_offset_parm'), (0.0, -7.5)),
+            (subnet.node('curv_const_half'), (3.0, 7.5)),
+            (subnet.node('curv_const_two'), (5.5, 7.5)),
+            (subnet.node('karma_curvature'), (3.0, 1.0)),
+            (subnet.node('curvature_primvar'), (3.0, 3.0)),
+            (subnet.node('curv_sp_conv_sub'), (6.0, 5.5)),
+            (subnet.node('curv_sp_conv_mul'), (8.5, 5.5)),
+            (subnet.node('curv_sp_conv_clamp'), (11.0, 5.5)),
+            (subnet.node('curv_sp_conc_sub'), (6.0, 4.0)),
+            (subnet.node('curv_sp_conc_mul'), (8.5, 4.0)),
+            (subnet.node('curv_sp_conc_clamp'), (11.0, 4.0)),
+            (subnet.node('curv_kma_conv_sub'), (6.0, 2.0)),
+            (subnet.node('curv_kma_conv_mul'), (8.5, 2.0)),
+            (subnet.node('curv_kma_conv_clamp'), (11.0, 2.0)),
+            (subnet.node('curv_kma_conc_sub'), (6.0, 0.5)),
+            (subnet.node('curv_kma_conc_mul'), (8.5, 0.5)),
+            (subnet.node('curv_kma_conc_clamp'), (11.0, 0.5)),
+            (subnet.node('curv_pv_conv_sub'), (6.0, -1.5)),
+            (subnet.node('curv_pv_conv_mul'), (8.5, -1.5)),
+            (subnet.node('curv_pv_conv_clamp'), (11.0, -1.5)),
+            (subnet.node('curv_pv_conc_sub'), (6.0, -3.0)),
+            (subnet.node('curv_pv_conc_mul'), (8.5, -3.0)),
+            (subnet.node('curv_pv_conc_clamp'), (11.0, -3.0)),
+            (subnet.node('curv_convex_switch'), (14.0, 4.0)),
+            (subnet.node('curv_concave_switch'), (14.0, 1.0)),
+            (subnet.node('curv_cavity_factor'), (17.0, 1.0)),
+            (subnet.node('curv_cavity_mix'), (19.5, 1.0)),
+            (subnet.node('curv_edge_factor'), (17.0, 4.0)),
+            (subnet.node('curv_edge_mix'), (22.0, 2.5)),
+            (subnet.node('curv_color_switch'), (24.5, 2.5)),
+            (subnet.node('curv_signed'), (17.0, -2.5)),
+            (subnet.node('curv_rough_delta'), (19.5, -2.5)),
+            (subnet.node('curv_rough_add'), (22.0, -2.5)),
+            (subnet.node('curv_rough_clamp'), (24.5, -2.5)),
+            (subnet.node('curv_rough_switch'), (27.0, -2.5)),
+        ]
+        b_curv = make_box('netbox_curvature', 'Curvature Effects', (0.55, 0.35, 0.25), curv_nodes)
 
         # -------------------------------------------------------------------
         # Section 10: Opacity (Lavender / Slate Purple)
@@ -1856,7 +2250,7 @@ class KarmaBuilder(MaterialBuilder):
         # -------------------------------------------------------------------
         col0_boxes = [b for b in [b_uv, b_packed] if b]
         col1_boxes = [b for b in [b_bc, b_pm, b_r, b_m, b_n, b_d] if b]
-        col2_boxes = [b for b in [b_ao, b_op, b_spec, b_trans, b_sss, b_coat, b_em] if b]
+        col2_boxes = [b for b in [b_ao, b_curv, b_op, b_spec, b_trans, b_sss, b_coat, b_em] if b]
 
         gap_y = 5.0
         gap_x = 7.0
@@ -2268,18 +2662,19 @@ class KarmaBuilder(MaterialBuilder):
             ])
 
         tab_specs = [
-            ('f_base', 'Base Color', [
+            ('f_base', 'Base & Color', [
                 'basecolor_texture',
                 'use_basecolor_texture',
+                'basecolor_tex_strength',
                 'base_color',
                 'base_weight',
                 'base_diffuse_roughness',
-                '---sep_bc_ramp---',
-                'use_basecolor_ramp',
-                ('basecolor_ramp', 'Base Color Ramp', 'color'),
                 '---sep_bc_primvar---',
                 'use_color_primvar',
                 'color_primvar_name',
+                '---sep_bc_ramp---',
+                'use_basecolor_ramp',
+                ('basecolor_ramp', 'Base Color Ramp', 'color'),
                 '---sep_bc_cc---',
                 'basecolor_hue',
                 'basecolor_saturation',
@@ -2289,7 +2684,7 @@ class KarmaBuilder(MaterialBuilder):
                 'basecolor_gain',
                 'basecolor_lift',
             ]),
-            ('f_rough', 'Roughness', [
+            ('f_rough_metal', 'Roughness & Metal', [
                 'roughness_texture',
                 'use_roughness_texture',
                 'specular_roughness',
@@ -2303,8 +2698,7 @@ class KarmaBuilder(MaterialBuilder):
                 'specular_roughness_anisotropy',
                 'arm_texture',
                 'roughness_ort_texture',
-            ]),
-            ('f_metal', 'Metalness', [
+                '---sep_metal---',
                 'metalness_texture',
                 'use_metalness_texture',
                 'base_metalness',
@@ -2315,52 +2709,23 @@ class KarmaBuilder(MaterialBuilder):
                 '---sep_m_ramp---',
                 'use_metalness_ramp',
                 ('metalness_ramp', 'Metalness Ramp', 'float'),
-            ]),
-            ('f_spec', 'Specular', [
+                '---sep_spec---',
                 'specular_weight',
                 'specular_color',
                 'specular_ior',
             ]),
-            ('f_trans', 'Transmission', [
-                'transmission_weight',
-                'transmission_color',
-                'transmission_depth',
-                'transmission_scatter',
-                'transmission_scatter_anisotropy',
-                'transmission_dispersion_scale',
-            ]),
-            ('f_sss', 'Subsurface', [
-                'subsurface_weight',
-                'subsurface_color',
-                'subsurface_radius',
-                'subsurface_radius_scale',
-                'subsurface_scatter_anisotropy',
-                'translucency_texture',
-            ]),
-            ('f_coat', 'Coat & Fuzz', [
-                'coat_weight',
-                'coat_color',
-                'coat_roughness',
-                'coat_ior',
-                'coat_darkening',
-                '---sep_fuzz---',
-                'fuzz_weight',
-                'fuzz_color',
-                'fuzz_roughness',
-            ]),
-            ('f_em', 'Emission', [
-                'emission_luminance',
-                'emission_color',
-                'emissive_texture',
-                '---sep_em_primvar---',
-                'use_emission_primvar',
-                'emission_primvar_name',
-            ]),
-            ('f_geom', 'Geometry & Normal', [
+            ('f_geom', 'Normal & Disp', [
                 'normal_texture',
                 'use_normal_texture',
                 'normal_height',
                 'normal_scale',
+                '---sep_disp---',
+                'displacement_texture',
+                'use_displacement_texture',
+                'displacement_scale',
+                '---sep_disp_ramp---',
+                'use_displacement_ramp',
+                ('displacement_ramp', 'Displacement Ramp', 'float'),
                 '---sep_geom_op---',
                 'opacity_texture',
                 'use_opacity_texture',
@@ -2372,25 +2737,69 @@ class KarmaBuilder(MaterialBuilder):
                 'use_opacity_ramp',
                 ('opacity_ramp', 'Opacity Ramp', 'float'),
             ]),
-            ('f_disp', 'Displacement', [
-                'displacement_texture',
-                'use_displacement_texture',
-                'displacement_scale',
-                '---sep_disp_ramp---',
-                'use_displacement_ramp',
-                ('displacement_ramp', 'Displacement Ramp', 'float'),
-            ]),
-            ('f_ao', 'Ambient Occlusion', [
+            ('f_ao_curv', 'AO & Curvature', [
                 'ao_texture',
                 'use_ao_texture',
                 '---sep_ao_primvar---',
                 'use_ao_primvar',
                 'ao_primvar_name',
+                'use_sp_mask_ao',
+                '---sep_ao_karma---',
+                'use_karma_ao',
+                'karma_ao_distance',
+                'karma_ao_coneangle',
+                '---sep_ao_tint---',
+                'ao_strength',
+                'ao_color',
                 '---sep_ao_ramp---',
                 'use_ao_ramp',
                 ('ao_ramp', 'AO Ramp', 'float'),
+                '---sep_curv---',
+                'use_curvature_effect',
+                'curvature_source',
+                'curvature_primvar_name',
+                'karma_curv_radius',
+                'karma_curv_samples',
+                'curv_edge_color',
+                'curv_edge_strength',
+                'curv_cavity_color',
+                'curv_cavity_strength',
+                'curv_roughness_offset',
             ]),
             uv_tab,
+            ('f_coat_sss', 'Coat, SSS & Trans', [
+                'coat_weight',
+                'coat_color',
+                'coat_roughness',
+                'coat_ior',
+                'coat_darkening',
+                '---sep_fuzz---',
+                'fuzz_weight',
+                'fuzz_color',
+                'fuzz_roughness',
+                '---sep_sss---',
+                'subsurface_weight',
+                'subsurface_color',
+                'subsurface_radius',
+                'subsurface_radius_scale',
+                'subsurface_scatter_anisotropy',
+                'translucency_texture',
+                '---sep_trans---',
+                'transmission_weight',
+                'transmission_color',
+                'transmission_depth',
+                'transmission_scatter',
+                'transmission_scatter_anisotropy',
+                'transmission_dispersion_scale',
+            ]),
+            ('f_em', 'Emission', [
+                'emission_luminance',
+                'emission_color',
+                'emissive_texture',
+                '---sep_em_primvar---',
+                'use_emission_primvar',
+                'emission_primvar_name',
+            ]),
         ]
 
         primvar_conditionals = {
@@ -2403,6 +2812,26 @@ class KarmaBuilder(MaterialBuilder):
             'rotation_primvar_name': '{ use_rotation_primvar == 0 }',
         }
 
+        hide_conditionals = {
+            'basecolor_ramp': '{ use_basecolor_ramp == 0 }',
+            'roughness_ramp': '{ use_roughness_ramp == 0 }',
+            'metalness_ramp': '{ use_metalness_ramp == 0 }',
+            'displacement_ramp': '{ use_displacement_ramp == 0 }',
+            'opacity_ramp': '{ use_opacity_ramp == 0 }',
+            'ao_ramp': '{ use_ao_ramp == 0 }',
+            'karma_ao_distance': '{ use_karma_ao == 0 }',
+            'karma_ao_coneangle': '{ use_karma_ao == 0 }',
+            'curvature_source': '{ use_curvature_effect == 0 }',
+            'curvature_primvar_name': '{ use_curvature_effect == 0 } { curvature_source != 2 }',
+            'karma_curv_radius': '{ use_curvature_effect == 0 } { curvature_source != 1 }',
+            'karma_curv_samples': '{ use_curvature_effect == 0 } { curvature_source != 1 }',
+            'curv_edge_color': '{ use_curvature_effect == 0 }',
+            'curv_edge_strength': '{ use_curvature_effect == 0 }',
+            'curv_cavity_color': '{ use_curvature_effect == 0 }',
+            'curv_cavity_strength': '{ use_curvature_effect == 0 }',
+            'curv_roughness_offset': '{ use_curvature_effect == 0 }',
+        }
+
         placed_parms = set()
 
         for folder_name, folder_label, item_list in tab_specs:
@@ -2412,25 +2841,50 @@ class KarmaBuilder(MaterialBuilder):
                     if item.startswith('---sep_') and item.endswith('---'):
                         sep_name = item.strip('-')
                         f.addParmTemplate(hou.SeparatorParmTemplate(sep_name))
+                    elif item == 'curvature_source' and item not in placed_parms:
+                        menu_pt = hou.MenuParmTemplate(
+                            'curvature_source',
+                            'Curvature Source',
+                            menu_items=('0', '1', '2'),
+                            menu_labels=(
+                                'SP_Paint (mask_rgb.b)',
+                                'Karma Raytraced Curvature',
+                                'Primvar Attribute',
+                            ),
+                            default_value=0,
+                        )
+                        menu_pt.setConditional(hou.parmCondType.HideWhen, hide_conditionals[item])
+                        f.addParmTemplate(menu_pt)
+                        placed_parms.add(item)
                     else:
                         entry = ptg.find(item)
                         if entry is not None and item not in placed_parms:
                             if item in primvar_conditionals:
                                 with contextlib.suppress(Exception):
                                     entry.setConditional(hou.parmCondType.DisableWhen, primvar_conditionals[item])
+                            if item in hide_conditionals:
+                                with contextlib.suppress(Exception):
+                                    entry.setConditional(hou.parmCondType.HideWhen, hide_conditionals[item])
                             f.addParmTemplate(entry)
                             placed_parms.add(item)
                 elif isinstance(item, tuple):
                     r_name, r_label, r_kind = item
                     entry = ptg.find(r_name)
                     if entry is not None and r_name not in placed_parms:
+                        if r_name in hide_conditionals:
+                            with contextlib.suppress(Exception):
+                                entry.setConditional(hou.parmCondType.HideWhen, hide_conditionals[r_name])
                         f.addParmTemplate(entry)
                         placed_parms.add(r_name)
                     elif r_name not in placed_parms:
                         if r_kind == 'color':
-                            f.addParmTemplate(hou.RampParmTemplate(r_name, r_label, hou.rampParmType.Color))
+                            r_pt = hou.RampParmTemplate(r_name, r_label, hou.rampParmType.Color)
                         else:
-                            f.addParmTemplate(hou.RampParmTemplate(r_name, r_label, hou.rampParmType.Float))
+                            r_pt = hou.RampParmTemplate(r_name, r_label, hou.rampParmType.Float)
+                        if r_name in hide_conditionals:
+                            with contextlib.suppress(Exception):
+                                r_pt.setConditional(hou.parmCondType.HideWhen, hide_conditionals[r_name])
+                        f.addParmTemplate(r_pt)
                         placed_parms.add(r_name)
             tabs.addParmTemplate(f)
 
@@ -2531,7 +2985,7 @@ class KarmaBuilder(MaterialBuilder):
                     with contextlib.suppress(Exception):
                         node.setInput(idx, src_node, 0)
                 p_local = node.parm(p_target)
-                if p_local is not None:
+                if p_local is not None and src_node is not rot_override:
                     pname = pnode.parm('parmname')
                     pname_str = pname.evalAsString() if pname is not None else pnode.name()
                     with contextlib.suppress(Exception):
