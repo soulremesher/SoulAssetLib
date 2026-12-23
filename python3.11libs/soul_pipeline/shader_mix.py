@@ -2758,8 +2758,9 @@ def export_presets(output_dir=None):
     finally:
         staging_net.destroy()
 
-    from soul_pipeline import universal_shaders
+    from soul_pipeline import specialized_shaders, universal_shaders
     result.update(universal_shaders.export_universal_shader_presets(out_dir))
+    result.update(specialized_shaders.export_specialized_shader_presets(out_dir))
     return result
 
 
@@ -2771,7 +2772,7 @@ def export_preset(output_dir=None):
 
 def list_builtin_presets(output_dir=None):
     """Return metadata for all built-in material-network presets in `presets/`."""
-    from soul_pipeline import universal_shaders
+    from soul_pipeline import specialized_shaders, universal_shaders
 
     out_dir = universal_shaders.presets_dir(output_dir)
     mix_specs = (
@@ -2794,5 +2795,9 @@ def list_builtin_presets(output_dir=None):
     for row in universal_shaders.list_universal_shader_presets(out_dir):
         item = dict(row)
         item["category"] = "universal_shader"
+        rows.append(item)
+    for row in specialized_shaders.list_specialized_shader_presets(out_dir):
+        item = dict(row)
+        item["category"] = "specialized_shader"
         rows.append(item)
     return rows
